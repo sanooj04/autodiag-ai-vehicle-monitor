@@ -10,8 +10,8 @@
 
 | Check | Result |
 |---|---|
-| `gradlew.bat testDebugUnitTest` | Passed: 20 tests, 0 failures, 0 skipped |
-| `gradlew.bat lintDebug` | Passed: 30 warnings, no errors |
+| `gradlew.bat testDebugUnitTest` | Passed: 25 tests, 0 failures, 0 skipped |
+| `gradlew.bat lintDebug` | Passed: 29 warnings, no errors |
 | `gradlew.bat assembleDebug` | Passed |
 
 Focused unit coverage includes PID parsing and decoding, supported-PID bitmaps, DTC parsing, trip/fuel calculations, maintenance due rules, telemetry summaries, VIN parsing, and ELM327 connection/clear gating. Lint warnings include dependency-update and API/deprecation notices; they are not represented as a clean lint report.
