@@ -1,0 +1,5 @@
+Open this Android Studio project and use `docs/AutoDiag_AI_v0.9.1/ANDROID_STUDIO_MASTER_PROMPT.md` as the defect specification. The 16 defects have been addressed to varying degrees; see the root `TEST_REPORT.md` for traceability and verified build results, and `KNOWN_LIMITATIONS.md` for incomplete work.
+
+Run the Windows Gradle checks with JDK 21: `gradlew.bat testDebugUnitTest`, `gradlew.bat lintDebug`, and `gradlew.bat assembleDebug`. The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
+
+The Markdown master prompt is authoritative. Images are schematic references, not production screens. Source screenshots have VIN/SSID redactions where applicable. Hardware verification remains pending; do not treat this alpha as a validated release.

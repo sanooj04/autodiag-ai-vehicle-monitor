@@ -1,0 +1,388 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AutoDiag AI — Service &amp; Maintenance Reminders</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'surface': '#080D16',
+        'on-surface': '#F5F7FA',
+        'surface-secondary': '#101824',
+        'on-surface-secondary': '#F5F7FA',
+        'surface-card': '#151F2E',
+        'on-surface-card': '#F5F7FA',
+        'surface-elevated': '#1C293D',
+        'on-surface-elevated': '#F5F7FA',
+        'primary': '#00C8FF',
+        'on-primary': '#001F2A',
+        'primary-container': '#003546',
+        'on-primary-container': '#BEE9FF',
+        'healthy': '#22C997',
+        'on-healthy': '#002115',
+        'healthy-container': '#003827',
+        'on-healthy-container': '#68FCC6',
+        'warning': '#FFB547',
+        'on-warning': '#291800',
+        'warning-container': '#452B00',
+        'on-warning-container': '#FFDDB4',
+        'critical': '#FF5263',
+        'on-critical': '#40000A',
+        'critical-container': '#680016',
+        'on-critical-container': '#FFDAD9',
+        'text-primary': '#F5F7FA',
+        'text-secondary': '#94A3B8',
+        'outline': '#263448',
+        'outline-subtle': '#1E293B',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        '2xl': '24px',
+        '3xl': '32px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.75px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'title-lg': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['13px', { lineHeight: '19px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.3px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '240ms',
+        'surface-exit': '160ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-primary selection:text-on-primary">
+  <div class="min-h-[884px] w-full max-w-md mx-auto bg-surface flex flex-col relative" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Contextual Detail Header -->
+    <header class="sticky top-0 z-20 bg-surface-secondary border-b border-outline px-lg py-md flex items-center justify-between gap-md">
+      <div class="flex items-center gap-sm min-w-0">
+        <a href="../notifications-alerts/NotificationsAlerts.html" aria-label="Back to Notifications and Alerts" class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-surface-card border border-outline text-text-primary transition-colors duration-state-change ease-state-change hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0">
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">arrow_back</span>
+        </a>
+        <div class="flex flex-col min-w-0">
+          <h1 data-design-text-token="title-lg" class="font-title text-title-lg text-text-primary truncate">Service Reminders</h1>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary truncate tabular-nums">Honda Accord 2012 · 250,000 km</span>
+        </div>
+      </div>
+
+      <!-- COMPONENT: button-icon -->
+      <a href="#log-service-form" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" aria-label="Log a service or add reminder" class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-surface-card border border-outline text-text-primary transition-colors duration-state-change ease-state-change hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0">
+        <span class="material-symbols-outlined text-title-lg" aria-hidden="true">add</span>
+      </a>
+    </header>
+
+    <!-- Main Scrollable Content -->
+    <main class="flex-1 px-lg py-lg pb-24 flex flex-col gap-xl">
+
+      <!-- Service Summary Banner -->
+      <section aria-label="Service overview" class="grid grid-cols-2 gap-md items-stretch">
+        <article class="h-full rounded-lg bg-surface-card border border-outline p-lg flex flex-col justify-between gap-xs">
+          <div class="flex items-center justify-between">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-text-secondary">Recommended Soon</span>
+            <span class="material-symbols-outlined text-title-md text-warning" aria-hidden="true">schedule</span>
+          </div>
+          <span data-design-text-token="headline-lg" class="font-headline text-headline-lg text-warning tabular-nums">1</span>
+          <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-secondary">Due within 1,200 km</span>
+        </article>
+
+        <article class="h-full rounded-lg bg-surface-card border border-outline p-lg flex flex-col justify-between gap-xs">
+          <div class="flex items-center justify-between">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-text-secondary">On Schedule</span>
+            <span class="material-symbols-outlined text-title-md text-healthy" aria-hidden="true">check_circle</span>
+          </div>
+          <span data-design-text-token="headline-lg" class="font-headline text-headline-lg text-healthy tabular-nums">3</span>
+          <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-secondary">Tracked automatically</span>
+        </article>
+      </section>
+
+      <!-- Active Service Reminders & Dedicated Recommendations -->
+      <section aria-label="Dedicated service reminders" class="flex flex-col gap-md">
+        <div class="flex items-center justify-between gap-sm">
+          <h2 data-design-text-token="title-lg" class="font-title text-title-lg text-text-primary">Service Schedule</h2>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-primary">AI + Interval</span>
+        </div>
+
+        <div id="reminders-list" class="flex flex-col gap-md">
+
+          <!-- 1. Air Filter & Fuel Injector Check (AI Recommended) -->
+          <article class="rounded-lg bg-surface-card border border-outline p-lg flex flex-col gap-sm">
+            <div class="flex items-start justify-between gap-sm">
+              <div class="flex items-center gap-sm">
+                <div class="w-9 h-9 rounded-md bg-warning-container text-warning flex items-center justify-center shrink-0" aria-hidden="true">
+                  <span class="material-symbols-outlined text-title-lg">air</span>
+                </div>
+                <div class="flex flex-col">
+                  <h3 data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Air Filter &amp; Injector Check</h3>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-warning tabular-nums">Due within 1,200 km</span>
+                </div>
+              </div>
+              <button type="button" data-service="Air Filter Replacement" class="quick-log-btn px-md py-xs rounded-full bg-primary-container text-on-primary-container font-label text-label-sm shrink-0 hover:bg-surface-elevated">Log Done</button>
+            </div>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-text-secondary text-pretty">
+              Recommended by AutoDiag AI due to 6% fuel efficiency variance and mild MAF airflow drift.
+            </p>
+            <div class="w-full h-1.5 rounded-full bg-surface-secondary overflow-hidden">
+              <div class="h-full w-5/6 rounded-full bg-warning"></div>
+            </div>
+          </article>
+
+          <!-- 2. Engine Oil & Filter Change -->
+          <article class="rounded-lg bg-surface-card border border-outline p-lg flex flex-col gap-sm">
+            <div class="flex items-start justify-between gap-sm">
+              <div class="flex items-center gap-sm">
+                <div class="w-9 h-9 rounded-md bg-healthy-container text-healthy flex items-center justify-center shrink-0" aria-hidden="true">
+                  <span class="material-symbols-outlined text-title-lg">oil_barrel</span>
+                </div>
+                <div class="flex flex-col">
+                  <h3 data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Engine Oil &amp; Filter Change</h3>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-healthy tabular-nums">Due in 2,400 km · 5W-20</span>
+                </div>
+              </div>
+              <button type="button" data-service="Engine Oil &amp; Filter Change" class="quick-log-btn px-md py-xs rounded-full bg-surface-elevated border border-outline text-text-primary font-label text-label-sm shrink-0 hover:border-primary">Log Done</button>
+            </div>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-text-secondary tabular-nums">
+              Last changed at 244,400 km (Sep 14, 2026) · 8,000 km interval
+            </p>
+            <div class="w-full h-1.5 rounded-full bg-surface-secondary overflow-hidden">
+              <div class="h-full w-3/4 rounded-full bg-healthy"></div>
+            </div>
+          </article>
+
+          <!-- 3. Brake Pad Replacement -->
+          <article class="rounded-lg bg-surface-card border border-outline p-lg flex flex-col gap-sm">
+            <div class="flex items-start justify-between gap-sm">
+              <div class="flex items-center gap-sm">
+                <div class="w-9 h-9 rounded-md bg-healthy-container text-healthy flex items-center justify-center shrink-0" aria-hidden="true">
+                  <span class="material-symbols-outlined text-title-lg">disc_full</span>
+                </div>
+                <div class="flex flex-col">
+                  <h3 data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Brake Pad Replacement</h3>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-healthy tabular-nums">Due in 6,500 km · Front &amp; Rear</span>
+                </div>
+              </div>
+              <button type="button" data-service="Brake Pad Replacement" class="quick-log-btn px-md py-xs rounded-full bg-surface-elevated border border-outline text-text-primary font-label text-label-sm shrink-0 hover:border-primary">Log Done</button>
+            </div>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-text-secondary tabular-nums">
+              Last replaced at 231,500 km · 25,000 km interval
+            </p>
+            <div class="w-full h-1.5 rounded-full bg-surface-secondary overflow-hidden">
+              <div class="h-full w-3/5 rounded-full bg-healthy"></div>
+            </div>
+          </article>
+
+          <!-- 4. Spark Plugs & Coolant Flush -->
+          <article class="rounded-lg bg-surface-card border border-outline p-lg flex flex-col gap-sm">
+            <div class="flex items-start justify-between gap-sm">
+              <div class="flex items-center gap-sm">
+                <div class="w-9 h-9 rounded-md bg-primary-container text-primary flex items-center justify-center shrink-0" aria-hidden="true">
+                  <span class="material-symbols-outlined text-title-lg">build</span>
+                </div>
+                <div class="flex flex-col">
+                  <h3 data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Spark Plugs &amp; Coolant Flush</h3>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary tabular-nums">Due in 14,000 km</span>
+                </div>
+              </div>
+              <button type="button" data-service="Spark Plugs Replacement" class="quick-log-btn px-md py-xs rounded-full bg-surface-elevated border border-outline text-text-primary font-label text-label-sm shrink-0 hover:border-primary">Log Done</button>
+            </div>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-text-secondary tabular-nums">
+              Iridium plugs &amp; coolant · 40,000 km interval
+            </p>
+            <div class="w-full h-1.5 rounded-full bg-surface-secondary overflow-hidden">
+              <div class="h-full w-2/5 rounded-full bg-primary"></div>
+            </div>
+          </article>
+
+        </div>
+      </section>
+
+      <!-- Log Service / Add Custom Reminder Form -->
+      <section id="log-service-form" aria-label="Log completed service or add reminder" class="rounded-lg bg-surface-card border border-outline p-lg flex flex-col gap-md">
+        <header class="flex items-center gap-sm">
+          <span class="material-symbols-outlined text-title-lg text-primary" aria-hidden="true">edit_calendar</span>
+          <h2 data-design-text-token="title-lg" class="font-title text-title-lg text-text-primary">Log Service / Set Reminder</h2>
+        </header>
+
+        <div class="flex flex-col gap-md">
+          <div class="flex flex-col gap-xs">
+            <label for="service-type" data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary">Service Type</label>
+            <select id="service-type" class="w-full rounded-md bg-surface-secondary border border-outline px-md py-sm font-body text-body-md text-text-primary focus:border-primary focus:ring-1 focus:ring-primary">
+              <option value="Engine Oil &amp; Filter Change">Engine Oil &amp; Filter Change</option>
+              <option value="Air Filter Replacement">Air Filter Replacement</option>
+              <option value="Brake Pad Replacement">Brake Pad Replacement</option>
+              <option value="Fuel Injector Service">Fuel Injector Service</option>
+              <option value="Spark Plugs Replacement">Spark Plugs Replacement</option>
+              <option value="Coolant Flush">Coolant Flush</option>
+              <option value="Tire Rotation &amp; Alignment">Tire Rotation &amp; Alignment</option>
+              <option value="Transmission Fluid Service">Transmission Fluid Service</option>
+            </select>
+          </div>
+
+          <div class="grid grid-cols-2 gap-sm">
+            <div class="flex flex-col gap-xs">
+              <label for="service-odometer" data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary">Odometer (km)</label>
+              <input id="service-odometer" type="text" value="250,000" class="w-full rounded-md bg-surface-secondary border border-outline px-md py-sm font-body text-body-md text-text-primary tabular-nums focus:border-primary focus:ring-1 focus:ring-primary">
+            </div>
+
+            <div class="flex flex-col gap-xs">
+              <label for="service-interval" data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary">Next Interval (km)</label>
+              <input id="service-interval" type="text" value="8,000" class="w-full rounded-md bg-surface-secondary border border-outline px-md py-sm font-body text-body-md text-text-primary tabular-nums focus:border-primary focus:ring-1 focus:ring-primary">
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-sm">
+            <div class="flex flex-col gap-xs">
+              <label for="service-date" data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary">Service Date</label>
+              <input id="service-date" type="date" value="2026-12-11" class="w-full rounded-md bg-surface-secondary border border-outline px-md py-sm font-body text-body-md text-text-primary tabular-nums focus:border-primary focus:ring-1 focus:ring-primary">
+            </div>
+
+            <div class="flex flex-col gap-xs">
+              <label for="service-notes" data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary">Parts / Notes</label>
+              <input id="service-notes" type="text" placeholder="e.g. OEM 5W-20" class="w-full rounded-md bg-surface-secondary border border-outline px-md py-sm font-body text-body-md text-text-primary placeholder:text-text-secondary focus:border-primary focus:ring-1 focus:ring-primary">
+            </div>
+          </div>
+
+          <p id="save-feedback" hidden data-design-text-token="body-sm" class="font-body text-body-sm text-healthy">
+            Service logged and next reminder scheduled.
+          </p>
+
+          <!-- COMPONENT: button-primary -->
+          <button id="save-service-btn" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="w-full inline-flex items-center justify-center gap-sm rounded-full bg-primary text-on-primary px-xl py-sm font-label transition-colors duration-state-change ease-state-change hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">check</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Save &amp; Update Reminder</span>
+          </button>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- Bottom Navigation Bar (Material Design 3: Centered Highlighted Live) -->
+    <nav aria-label="Primary navigation" class="fixed bottom-0 left-0 right-0 z-30 max-w-md mx-auto bg-surface-secondary border-t border-outline px-sm py-sm">
+      <ul class="grid grid-cols-5 gap-xs items-end">
+        <li>
+          <a href="../home-dashboard/MainDashboard.html" aria-current="page" class="flex flex-col items-center justify-center gap-xs py-xs rounded-md text-primary">
+            <span class="material-symbols-outlined text-title-lg" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">dashboard</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Home</span>
+          </a>
+        </li>
+        <li>
+          <a href="../diagnostics/Diagnostics.html" class="flex flex-col items-center justify-center gap-xs py-xs rounded-md text-text-secondary hover:text-text-primary">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">monitoring</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Diagnostics</span>
+          </a>
+        </li>
+        <li>
+          <a href="../live-recorder/LiveRecorder.html" class="flex flex-col items-center justify-center gap-xs pb-xs rounded-md text-text-secondary hover:text-text-primary">
+            <span class="w-11 h-11 -mt-4 rounded-full bg-surface-elevated text-text-secondary border-2 border-outline flex items-center justify-center">
+              <span class="material-symbols-outlined text-headline-lg" aria-hidden="true">sensors</span>
+            </span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Live</span>
+          </a>
+        </li>
+        <li>
+          <a href="../trip-details/TripDetails.html" class="flex flex-col items-center justify-center gap-xs py-xs rounded-md text-text-secondary hover:text-text-primary">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">route</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Trips</span>
+          </a>
+        </li>
+        <li>
+          <a href="../garage-settings/GarageSettings.html" class="flex flex-col items-center justify-center gap-xs py-xs rounded-md text-text-secondary hover:text-text-primary">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">directions_car</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Garage</span>
+          </a>
+        </li>
+      </ul>
+    </nav>
+
+  </div>
+
+  <script>
+    (function () {
+      var serviceSelect = document.getElementById('service-type');
+      var saveBtn = document.getElementById('save-service-btn');
+      var feedback = document.getElementById('save-feedback');
+
+      document.querySelectorAll('.quick-log-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var svc = btn.getAttribute('data-service');
+          if (serviceSelect) serviceSelect.value = svc;
+          document.getElementById('log-service-form').scrollIntoView({ behavior: 'smooth' });
+        });
+      });
+
+      if (saveBtn && feedback) {
+        saveBtn.addEventListener('click', function () {
+          var svc = serviceSelect ? serviceSelect.value : 'Service';
+          var interval = document.getElementById('service-interval').value || '8,000';
+          feedback.textContent = svc + ' logged at ' + (document.getElementById('service-odometer').value || '250,000') + ' km. Next reminder in ' + interval + ' km.';
+          feedback.hidden = false;
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

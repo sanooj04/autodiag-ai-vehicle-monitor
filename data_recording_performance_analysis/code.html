@@ -1,0 +1,419 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AutoDiag AI — Data Recording &amp; Performance Analysis</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'surface': '#080D16',
+        'on-surface': '#F5F7FA',
+        'surface-secondary': '#101824',
+        'on-surface-secondary': '#F5F7FA',
+        'surface-card': '#151F2E',
+        'on-surface-card': '#F5F7FA',
+        'surface-elevated': '#1C293D',
+        'on-surface-elevated': '#F5F7FA',
+        'primary': '#00C8FF',
+        'on-primary': '#001F2A',
+        'primary-container': '#003546',
+        'on-primary-container': '#BEE9FF',
+        'healthy': '#22C997',
+        'on-healthy': '#002115',
+        'healthy-container': '#003827',
+        'on-healthy-container': '#68FCC6',
+        'warning': '#FFB547',
+        'on-warning': '#291800',
+        'warning-container': '#452B00',
+        'on-warning-container': '#FFDDB4',
+        'critical': '#FF5263',
+        'on-critical': '#40000A',
+        'critical-container': '#680016',
+        'on-critical-container': '#FFDAD9',
+        'text-primary': '#F5F7FA',
+        'text-secondary': '#94A3B8',
+        'outline': '#263448',
+        'outline-subtle': '#1E293B',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        '2xl': '24px',
+        '3xl': '32px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.75px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'title-lg': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['13px', { lineHeight: '19px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.3px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '240ms',
+        'surface-exit': '160ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-primary selection:text-on-primary">
+  <div class="min-h-[884px] w-full max-w-md mx-auto bg-surface flex flex-col relative" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Contextual Detail Header -->
+    <header class="sticky top-0 z-20 bg-surface-secondary border-b border-outline px-lg py-md flex items-center justify-between gap-md">
+      <div class="flex items-center gap-sm min-w-0">
+        <a href="../live-recorder/LiveRecorder.html" aria-label="Back to Live &amp; Recorder" class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-surface-card border border-outline text-text-primary transition-colors duration-state-change ease-state-change hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0">
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">arrow_back</span>
+        </a>
+        <div class="flex flex-col min-w-0">
+          <h1 data-design-text-token="title-lg" class="font-title text-title-lg text-text-primary truncate">Data Recording</h1>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary truncate tabular-nums">Honda Accord 2012 · 10 Hz Logger</span>
+        </div>
+      </div>
+
+      <!-- COMPONENT: badge-status-healthy -->
+      <span id="rec-status-badge" data-component-id="badge-status-healthy" data-component-type="badge" data-component-variant="error" role="status" class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-critical-container text-on-critical-container shrink-0">
+        <span class="w-2 h-2 rounded-full bg-critical" aria-hidden="true"></span>
+        <span id="rec-status-text" data-design-text-token="label-sm" class="font-label text-label-sm tabular-nums">REC 04:18</span>
+      </span>
+    </header>
+
+    <!-- Main Scrollable Content -->
+    <main class="flex-1 px-lg py-lg pb-24 flex flex-col gap-xl">
+
+      <!-- Active Recording Session Controls -->
+      <section aria-label="Recording session controls" class="rounded-lg bg-surface-card border border-outline p-lg flex flex-col gap-md">
+        <div class="flex items-center justify-between gap-sm">
+          <div class="flex flex-col">
+            <h2 data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Session #42 · Engine Performance</h2>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-secondary tabular-nums">2,580 frames captured · 14 PIDs active</span>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-sm">
+          <!-- COMPONENT: button-primary -->
+          <button id="toggle-rec-btn" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center gap-xs rounded-full bg-primary text-on-primary px-lg py-sm font-label transition-colors duration-state-change ease-state-change hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <span id="rec-btn-icon" class="material-symbols-outlined text-title-md" aria-hidden="true">stop_circle</span>
+            <span id="rec-btn-label" data-design-text-token="label-md" class="font-label text-label-md">Stop Recording</span>
+          </button>
+
+          <!-- COMPONENT: button-secondary -->
+          <button id="mark-event-btn" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-xs rounded-full bg-surface-elevated text-on-surface-elevated border border-outline px-lg py-sm font-label transition-colors duration-state-change ease-state-change hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">flag</span>
+            <span id="mark-event-label" data-design-text-token="label-md" class="font-label text-label-md">Mark Event</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Performance & Variation Chart -->
+      <section aria-label="Engine performance and variation chart" class="rounded-lg bg-surface-card border border-outline p-lg flex flex-col gap-md">
+        <div class="flex items-center justify-between gap-sm">
+          <h2 data-design-text-token="title-lg" class="font-title text-title-lg text-text-primary">Variation Analysis</h2>
+          <span id="var-badge" data-design-text-token="label-sm" class="font-label text-label-sm text-warning tabular-nums">+3.8% vs baseline</span>
+        </div>
+
+        <!-- Parameter Selector Pills -->
+        <div role="tablist" aria-label="Recorded parameter" class="grid grid-cols-4 gap-xs p-xs rounded-full bg-surface-secondary border border-outline">
+          <button role="tab" type="button" data-param="trim" aria-selected="true" class="param-tab py-xs rounded-full bg-primary text-on-primary font-label text-label-sm text-center">Fuel Trim</button>
+          <button role="tab" type="button" data-param="rpm" aria-selected="false" class="param-tab py-xs rounded-full text-text-secondary font-label text-label-sm text-center hover:text-text-primary">RPM</button>
+          <button role="tab" type="button" data-param="load" aria-selected="false" class="param-tab py-xs rounded-full text-text-secondary font-label text-label-sm text-center hover:text-text-primary">Load</button>
+          <button role="tab" type="button" data-param="temp" aria-selected="false" class="param-tab py-xs rounded-full text-text-secondary font-label text-label-sm text-center hover:text-text-primary">Temp</button>
+        </div>
+
+        <!-- Legend -->
+        <div class="flex items-center gap-md">
+          <span class="inline-flex items-center gap-xs font-label text-label-sm text-primary">
+            <span class="w-2.5 h-0.5 bg-primary inline-block" aria-hidden="true"></span>
+            Recorded Run
+          </span>
+          <span class="inline-flex items-center gap-xs font-label text-label-sm text-text-secondary">
+            <span class="w-2.5 h-0.5 bg-text-secondary inline-block" aria-hidden="true"></span>
+            Vehicle Baseline
+          </span>
+        </div>
+
+        <!-- Dual-Line SVG Chart -->
+        <svg viewBox="0 0 320 110" class="w-full h-28 overflow-visible" role="img" aria-label="Recorded engine performance compared with historical baseline">
+          <line x1="0" y1="20" x2="320" y2="20" stroke="currentColor" stroke-width="1" class="text-outline-subtle"></line>
+          <line x1="0" y1="55" x2="320" y2="55" stroke="currentColor" stroke-width="1" class="text-outline-subtle"></line>
+          <line x1="0" y1="90" x2="320" y2="90" stroke="currentColor" stroke-width="1" class="text-outline-subtle"></line>
+
+          <!-- Historical Baseline (dashed) -->
+          <path id="baseline-path" d="M 8 62 C 60 60, 120 58, 180 60 C 240 62, 280 59, 312 60" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 4" class="text-text-secondary"></path>
+
+          <!-- Recorded Run -->
+          <path id="recorded-path" d="M 8 64 C 55 58, 95 44, 140 40 C 190 36, 235 28, 275 30 C 295 31, 305 34, 312 32" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" class="text-primary"></path>
+        </svg>
+
+        <!-- Min / Avg / Peak / Delta -->
+        <div class="grid grid-cols-3 gap-sm">
+          <div class="rounded-md bg-surface-secondary p-sm flex flex-col gap-xs">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary">Min</span>
+            <span id="stat-min" data-design-text-token="title-md" class="font-title text-title-md text-text-primary tabular-nums">+1.2%</span>
+          </div>
+          <div class="rounded-md bg-surface-secondary p-sm flex flex-col gap-xs">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary">Recorded Avg</span>
+            <span id="stat-avg" data-design-text-token="title-md" class="font-title text-title-md text-primary tabular-nums">+4.8%</span>
+          </div>
+          <div class="rounded-md bg-surface-secondary p-sm flex flex-col gap-xs">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary">Peak</span>
+            <span id="stat-peak" data-design-text-token="title-md" class="font-title text-title-md text-warning tabular-nums">+6.8%</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Recorded Data Sheet: Parameter Variation Table -->
+      <section aria-label="Recorded parameter variation sheet" class="rounded-lg bg-surface-card border border-outline overflow-hidden flex flex-col">
+        <header class="px-lg py-md bg-surface-secondary border-b border-outline flex items-center justify-between gap-sm">
+          <h2 data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Recorded Data Sheet</h2>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary">Avg vs Baseline</span>
+        </header>
+
+        <div class="divide-y divide-outline-subtle">
+          <div class="px-lg py-md flex items-center justify-between gap-sm">
+            <div class="flex flex-col">
+              <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Long-Term Fuel Trim</span>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-secondary tabular-nums">Baseline: ±3.0%</span>
+            </div>
+            <div class="flex flex-col items-end">
+              <span data-design-text-token="title-md" class="font-title text-title-md text-warning tabular-nums">+6.8%</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-warning tabular-nums">+3.8% var</span>
+            </div>
+          </div>
+
+          <div class="px-lg py-md flex items-center justify-between gap-sm">
+            <div class="flex flex-col">
+              <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary">MAF Airflow Rate</span>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-secondary tabular-nums">Baseline: 11.9 g/s</span>
+            </div>
+            <div class="flex flex-col items-end">
+              <span data-design-text-token="title-md" class="font-title text-title-md text-warning tabular-nums">11.4 g/s</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-warning tabular-nums">-4.2% var</span>
+            </div>
+          </div>
+
+          <div class="px-lg py-md flex items-center justify-between gap-sm">
+            <div class="flex flex-col">
+              <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Engine RPM</span>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-secondary tabular-nums">Baseline: 2,130 rpm</span>
+            </div>
+            <div class="flex flex-col items-end">
+              <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary tabular-nums">2,150 rpm</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-healthy tabular-nums">+0.9% var</span>
+            </div>
+          </div>
+
+          <div class="px-lg py-md flex items-center justify-between gap-sm">
+            <div class="flex flex-col">
+              <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Calculated Engine Load</span>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-secondary tabular-nums">Baseline: 33.7%</span>
+            </div>
+            <div class="flex flex-col items-end">
+              <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary tabular-nums">34.2%</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-healthy tabular-nums">+1.4% var</span>
+            </div>
+          </div>
+
+          <div class="px-lg py-md flex items-center justify-between gap-sm">
+            <div class="flex flex-col">
+              <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Engine Coolant Temp</span>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-secondary tabular-nums">Baseline: 88.0 °C</span>
+            </div>
+            <div class="flex flex-col items-end">
+              <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary tabular-nums">88.4 °C</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-healthy tabular-nums">+0.5% var</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Recent Saved Recordings -->
+      <section aria-label="Saved recording logs" class="flex flex-col gap-sm">
+        <h2 data-design-text-token="title-lg" class="font-title text-title-lg text-text-primary">Saved Recording Logs</h2>
+
+        <a href="../trip-details/TripDetails.html" class="rounded-lg bg-surface-card border border-outline p-lg flex items-center justify-between gap-md hover:border-primary">
+          <div class="flex flex-col gap-xs">
+            <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Morning Commute · #41</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-secondary tabular-nums">Dec 11 · 28.4 km · 2 variations</span>
+          </div>
+          <span class="material-symbols-outlined text-title-md text-text-secondary" aria-hidden="true">chevron_right</span>
+        </a>
+
+        <a href="../trip-details/TripDetails.html" class="rounded-lg bg-surface-card border border-outline p-lg flex items-center justify-between gap-md hover:border-primary">
+          <div class="flex flex-col gap-xs">
+            <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Evening Highway · #40</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-secondary tabular-nums">Dec 10 · 31.2 km · 1 variation</span>
+          </div>
+          <span class="material-symbols-outlined text-title-md text-text-secondary" aria-hidden="true">chevron_right</span>
+        </a>
+      </section>
+
+    </main>
+
+    <!-- Bottom Navigation Bar (Material Design 3: Centered Highlighted Live) -->
+    <nav aria-label="Primary navigation" class="fixed bottom-0 left-0 right-0 z-30 max-w-md mx-auto bg-surface-secondary border-t border-outline px-sm py-sm">
+      <ul class="grid grid-cols-5 gap-xs items-end">
+        <li>
+          <a href="../home-dashboard/MainDashboard.html" class="flex flex-col items-center justify-center gap-xs py-xs rounded-md text-text-secondary hover:text-text-primary">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">dashboard</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Home</span>
+          </a>
+        </li>
+        <li>
+          <a href="../diagnostics/Diagnostics.html" class="flex flex-col items-center justify-center gap-xs py-xs rounded-md text-text-secondary hover:text-text-primary">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">monitoring</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Diagnostics</span>
+          </a>
+        </li>
+        <li>
+          <a href="../live-recorder/LiveRecorder.html" aria-current="page" class="flex flex-col items-center justify-center gap-xs pb-xs rounded-md text-primary">
+            <span class="w-11 h-11 -mt-4 rounded-full bg-primary text-on-primary border-2 border-surface flex items-center justify-center">
+              <span class="material-symbols-outlined text-headline-lg" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">sensors</span>
+            </span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Live</span>
+          </a>
+        </li>
+        <li>
+          <a href="../trip-details/TripDetails.html" class="flex flex-col items-center justify-center gap-xs py-xs rounded-md text-text-secondary hover:text-text-primary">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">route</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Trips</span>
+          </a>
+        </li>
+        <li>
+          <a href="../garage-settings/GarageSettings.html" class="flex flex-col items-center justify-center gap-xs py-xs rounded-md text-text-secondary hover:text-text-primary">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">directions_car</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Garage</span>
+          </a>
+        </li>
+      </ul>
+    </nav>
+
+  </div>
+
+  <script>
+    (function () {
+      var recBtn = document.getElementById('toggle-rec-btn');
+      var recLabel = document.getElementById('rec-btn-label');
+      var recIcon = document.getElementById('rec-btn-icon');
+      var recBadge = document.getElementById('rec-status-badge');
+      var recStatusText = document.getElementById('rec-status-text');
+      var isRecording = true;
+
+      if (recBtn) {
+        recBtn.addEventListener('click', function () {
+          isRecording = !isRecording;
+          recLabel.textContent = isRecording ? 'Stop Recording' : 'Start Recording';
+          recIcon.textContent = isRecording ? 'stop_circle' : 'fiber_manual_record';
+          recStatusText.textContent = isRecording ? 'REC 04:18' : 'Paused';
+          recBadge.className = isRecording
+            ? 'inline-flex items-center gap-xs px-md py-xs rounded-full bg-critical-container text-on-critical-container shrink-0'
+            : 'inline-flex items-center gap-xs px-md py-xs rounded-full bg-surface-elevated text-text-secondary shrink-0';
+        });
+      }
+
+      var paramData = {
+        trim: { min: '+1.2%', avg: '+4.8%', peak: '+6.8%', delta: '+3.8% vs baseline', cls: 'font-label text-label-sm text-warning tabular-nums', path: 'M 8 64 C 55 58, 95 44, 140 40 C 190 36, 235 28, 275 30 C 295 31, 305 34, 312 32' },
+        rpm: { min: '740', avg: '2,150', peak: '3,840', delta: '+0.9% vs baseline', cls: 'font-label text-label-sm text-healthy tabular-nums', path: 'M 8 78 C 55 62, 95 40, 140 52 C 190 64, 235 32, 275 44 C 295 50, 305 56, 312 58' },
+        load: { min: '14%', avg: '34.2%', peak: '68%', delta: '+1.4% vs baseline', cls: 'font-label text-label-sm text-healthy tabular-nums', path: 'M 8 72 C 55 68, 95 48, 140 56 C 190 62, 235 40, 275 48 C 295 52, 305 58, 312 56' },
+        temp: { min: '84 °C', avg: '88.4 °C', peak: '90 °C', delta: '+0.5% vs baseline', cls: 'font-label text-label-sm text-healthy tabular-nums', path: 'M 8 66 C 60 63, 120 60, 180 58 C 240 57, 280 58, 312 57' }
+      };
+
+      var tabs = document.querySelectorAll('.param-tab');
+      var statMin = document.getElementById('stat-min');
+      var statAvg = document.getElementById('stat-avg');
+      var statPeak = document.getElementById('stat-peak');
+      var varBadge = document.getElementById('var-badge');
+      var recPath = document.getElementById('recorded-path');
+
+      tabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          var key = tab.getAttribute('data-param');
+          var d = paramData[key];
+          tabs.forEach(function (t) {
+            var active = t === tab;
+            t.setAttribute('aria-selected', active ? 'true' : 'false');
+            t.className = active
+              ? 'param-tab py-xs rounded-full bg-primary text-on-primary font-label text-label-sm text-center'
+              : 'param-tab py-xs rounded-full text-text-secondary font-label text-label-sm text-center hover:text-text-primary';
+          });
+          statMin.textContent = d.min;
+          statAvg.textContent = d.avg;
+          statPeak.textContent = d.peak;
+          varBadge.textContent = d.delta;
+          varBadge.className = d.cls;
+          recPath.setAttribute('d', d.path);
+        });
+      });
+
+      var markBtn = document.getElementById('mark-event-btn');
+      var markLabel = document.getElementById('mark-event-label');
+      var eventCount = 0;
+      if (markBtn && markLabel) {
+        markBtn.addEventListener('click', function () {
+          eventCount += 1;
+          markLabel.textContent = 'Event #' + eventCount + ' Marked';
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

@@ -1,0 +1,482 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AutoDiag AI — Live Data &amp; Sensor Telemetry</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'surface': '#080D16',
+        'on-surface': '#F5F7FA',
+        'surface-secondary': '#101824',
+        'on-surface-secondary': '#F5F7FA',
+        'surface-card': '#151F2E',
+        'on-surface-card': '#F5F7FA',
+        'surface-elevated': '#1C293D',
+        'on-surface-elevated': '#F5F7FA',
+        'primary': '#00C8FF',
+        'on-primary': '#001F2A',
+        'primary-container': '#003546',
+        'on-primary-container': '#BEE9FF',
+        'healthy': '#22C997',
+        'on-healthy': '#002115',
+        'healthy-container': '#003827',
+        'on-healthy-container': '#68FCC6',
+        'warning': '#FFB547',
+        'on-warning': '#291800',
+        'warning-container': '#452B00',
+        'on-warning-container': '#FFDDB4',
+        'critical': '#FF5263',
+        'on-critical': '#40000A',
+        'critical-container': '#680016',
+        'on-critical-container': '#FFDAD9',
+        'text-primary': '#F5F7FA',
+        'text-secondary': '#94A3B8',
+        'outline': '#263448',
+        'outline-subtle': '#1E293B',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        '2xl': '24px',
+        '3xl': '32px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.75px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'title-lg': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['13px', { lineHeight: '19px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.3px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '240ms',
+        'surface-exit': '160ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-primary selection:text-on-primary">
+  <div class="min-h-[884px] w-full max-w-md mx-auto bg-surface flex flex-col relative" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Contextual Detail Header -->
+    <header class="sticky top-0 z-20 bg-surface-secondary border-b border-outline px-lg py-md flex items-center justify-between gap-md">
+      <div class="flex items-center gap-sm min-w-0">
+        <a href="../live-recorder/LiveRecorder.html" aria-label="Back to Live &amp; Recorder" class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-surface-card border border-outline text-text-primary transition-colors duration-state-change ease-state-change hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0">
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">arrow_back</span>
+        </a>
+        <div class="flex flex-col min-w-0">
+          <h1 data-design-text-token="title-lg" class="font-title text-title-lg text-text-primary truncate">Live Data</h1>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary truncate tabular-nums">Honda Accord 2012 · 10 Hz OBD-II</span>
+        </div>
+      </div>
+
+      <!-- COMPONENT: badge-status-healthy -->
+      <span data-component-id="badge-status-healthy" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-healthy-container text-on-healthy-container shrink-0">
+        <span class="w-2 h-2 rounded-full bg-healthy" aria-hidden="true"></span>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm">Live Stream</span>
+      </span>
+    </header>
+
+    <!-- Main Scrollable Cockpit Content -->
+    <main class="flex-1 px-lg py-lg pb-24 flex flex-col gap-xl">
+
+      <!-- Primary Cockpit Dual-Gauge Hero: RPM & Speed -->
+      <section aria-label="Engine RPM and Vehicle Speed" class="grid grid-cols-2 gap-md items-stretch">
+        <!-- RPM Radial Arc Gauge -->
+        <article class="h-full rounded-lg bg-surface-card border border-outline p-lg flex flex-col items-center justify-between gap-sm">
+          <header class="w-full flex items-center justify-between gap-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-text-secondary">Engine RPM</span>
+            <span class="material-symbols-outlined text-title-md text-primary" aria-hidden="true">speed</span>
+          </header>
+
+          <div class="relative w-32 h-24 flex items-end justify-center" role="img" aria-label="Engine speed 2,150 RPM">
+            <svg viewBox="0 0 120 76" class="w-full h-full overflow-visible">
+              <path d="M 12 68 A 48 48 0 0 1 108 68" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" class="text-surface-secondary"></path>
+              <path d="M 12 68 A 48 48 0 0 1 108 68" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-dasharray="150.8" stroke-dashoffset="106" class="text-primary"></path>
+            </svg>
+            <div class="absolute bottom-1 flex flex-col items-center">
+              <span data-design-text-token="headline-lg" class="font-headline text-headline-lg text-text-primary leading-none tabular-nums">2,150</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary">RPM</span>
+            </div>
+          </div>
+
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary tabular-nums">Redline 7,100 RPM</span>
+        </article>
+
+        <!-- Speed Radial Arc Gauge -->
+        <article class="h-full rounded-lg bg-surface-card border border-outline p-lg flex flex-col items-center justify-between gap-sm">
+          <header class="w-full flex items-center justify-between gap-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-text-secondary">Vehicle Speed</span>
+            <span class="material-symbols-outlined text-title-md text-healthy" aria-hidden="true">directions_car</span>
+          </header>
+
+          <div class="relative w-32 h-24 flex items-end justify-center" role="img" aria-label="Vehicle speed 64 kilometers per hour">
+            <svg viewBox="0 0 120 76" class="w-full h-full overflow-visible">
+              <path d="M 12 68 A 48 48 0 0 1 108 68" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" class="text-surface-secondary"></path>
+              <path d="M 12 68 A 48 48 0 0 1 108 68" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-dasharray="150.8" stroke-dashoffset="98" class="text-healthy"></path>
+            </svg>
+            <div class="absolute bottom-1 flex flex-col items-center">
+              <span data-design-text-token="headline-lg" class="font-headline text-headline-lg text-text-primary leading-none tabular-nums">64</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary">km/h</span>
+            </div>
+          </div>
+
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-healthy tabular-nums">Cruise steady</span>
+        </article>
+      </section>
+
+      <!-- Graphical Sensor Telemetry Grid (2x2) -->
+      <section aria-label="Primary graphical sensor readings" class="grid grid-cols-2 gap-md items-stretch">
+
+        <!-- Instant Fuel / Liter -->
+        <article class="h-full rounded-lg bg-surface-card border border-outline p-lg flex flex-col justify-between gap-sm">
+          <header class="flex items-center justify-between gap-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-text-secondary">Fuel / Liter</span>
+            <span class="material-symbols-outlined text-title-md text-primary" aria-hidden="true">local_gas_station</span>
+          </header>
+
+          <div class="flex flex-col gap-xs">
+            <span data-design-text-token="headline-lg" class="font-headline text-headline-lg text-text-primary tabular-nums">13.4 km/L</span>
+            <svg viewBox="0 0 120 32" class="w-full h-8 overflow-visible" role="img" aria-label="Instant fuel economy sparkline">
+              <path d="M 2 24 L 22 20 L 42 22 L 62 14 L 82 16 L 102 10 L 118 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-primary"></path>
+              <circle cx="118" cy="8" r="3" class="fill-primary"></circle>
+            </svg>
+          </div>
+
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-healthy tabular-nums">+1.6 vs trip avg</span>
+        </article>
+
+        <!-- Engine Coolant Temp -->
+        <article class="h-full rounded-lg bg-surface-card border border-outline p-lg flex flex-col justify-between gap-sm">
+          <header class="flex items-center justify-between gap-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-text-secondary">Engine Temp</span>
+            <span class="material-symbols-outlined text-title-md text-healthy" aria-hidden="true">thermostat</span>
+          </header>
+
+          <div class="flex flex-col gap-sm">
+            <span data-design-text-token="headline-lg" class="font-headline text-headline-lg text-text-primary tabular-nums">88 °C</span>
+            <div class="grid grid-cols-5 gap-xs h-2" aria-hidden="true">
+              <div class="rounded-sm bg-primary"></div>
+              <div class="rounded-sm bg-healthy"></div>
+              <div class="rounded-sm bg-healthy"></div>
+              <div class="rounded-sm bg-surface-secondary"></div>
+              <div class="rounded-sm bg-surface-secondary"></div>
+            </div>
+          </div>
+
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-healthy">Optimal (85–95 °C)</span>
+        </article>
+
+        <!-- Remaining Fuel -->
+        <article class="h-full rounded-lg bg-surface-card border border-outline p-lg flex flex-col justify-between gap-sm">
+          <header class="flex items-center justify-between gap-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-text-secondary">Remaining Fuel</span>
+            <span class="material-symbols-outlined text-title-md text-primary" aria-hidden="true">ev_station</span>
+          </header>
+
+          <div class="flex flex-col gap-sm">
+            <div class="flex items-baseline justify-between gap-xs">
+              <span data-design-text-token="headline-lg" class="font-headline text-headline-lg text-text-primary tabular-nums">62%</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary tabular-nums">38.4 L</span>
+            </div>
+            <div class="w-full h-2.5 rounded-full bg-surface-secondary overflow-hidden">
+              <div class="h-full w-3/5 rounded-full bg-primary"></div>
+            </div>
+          </div>
+
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary tabular-nums">~450 km range</span>
+        </article>
+
+        <!-- Battery Voltage -->
+        <article class="h-full rounded-lg bg-surface-card border border-outline p-lg flex flex-col justify-between gap-sm">
+          <header class="flex items-center justify-between gap-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-text-secondary">Battery Voltage</span>
+            <span class="material-symbols-outlined text-title-md text-healthy" aria-hidden="true">battery_charging_full</span>
+          </header>
+
+          <div class="flex flex-col gap-xs">
+            <span data-design-text-token="headline-lg" class="font-headline text-headline-lg text-text-primary tabular-nums">14.2 V</span>
+            <svg viewBox="0 0 120 32" class="w-full h-8 overflow-visible" role="img" aria-label="Battery voltage stability sparkline">
+              <path d="M 2 16 L 22 15 L 42 16 L 62 14 L 82 15 L 102 14 L 118 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-healthy"></path>
+              <circle cx="118" cy="14" r="3" class="fill-healthy"></circle>
+            </svg>
+          </div>
+
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-healthy">Alternator healthy</span>
+        </article>
+      </section>
+
+      <!-- Secondary Live Load & Throttle Bars -->
+      <section aria-label="Engine load and throttle position" class="rounded-lg bg-surface-card border border-outline p-lg flex flex-col gap-md">
+        <div class="flex flex-col gap-xs">
+          <div class="flex items-center justify-between">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-text-secondary">Calculated Engine Load</span>
+            <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary tabular-nums">34%</span>
+          </div>
+          <div class="w-full h-2 rounded-full bg-surface-secondary overflow-hidden">
+            <div class="h-full w-1/3 rounded-full bg-primary"></div>
+          </div>
+        </div>
+
+        <div class="flex flex-col gap-xs">
+          <div class="flex items-center justify-between">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-text-secondary">Throttle Position</span>
+            <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary tabular-nums">18.5%</span>
+          </div>
+          <div class="w-full h-2 rounded-full bg-surface-secondary overflow-hidden">
+            <div class="h-full w-1/5 rounded-full bg-healthy"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- View All Sensors Button -->
+      <section aria-label="All OBD-II Sensors" class="flex flex-col gap-md">
+        <!-- COMPONENT: button-primary -->
+        <button id="toggle-all-sensors" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" aria-expanded="true" aria-controls="all-sensors-sheet" class="w-full inline-flex items-center justify-center gap-sm rounded-full bg-primary text-on-primary px-xl py-sm font-label transition-colors duration-state-change ease-state-change hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          <span class="material-symbols-outlined text-title-md" aria-hidden="true">sensors</span>
+          <span id="toggle-all-label" data-design-text-token="label-lg" class="font-label text-label-lg">Hide All Sensors (14 PIDs)</span>
+        </button>
+
+        <!-- Complete Sensor Data Sheet -->
+        <div id="all-sensors-sheet" class="rounded-lg bg-surface-card border border-outline overflow-hidden flex flex-col">
+          <header class="px-lg py-md bg-surface-secondary border-b border-outline flex items-center justify-between gap-sm">
+            <h2 data-design-text-token="title-md" class="font-title text-title-md text-text-primary">All OBD-II Sensor Data</h2>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-primary tabular-nums">14 active PIDs</span>
+          </header>
+
+          <div class="divide-y divide-outline-subtle">
+            <div class="px-lg py-md flex items-center justify-between gap-sm">
+              <div class="flex flex-col">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Engine RPM</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary tabular-nums">PID 010C</span>
+              </div>
+              <span data-design-text-token="title-md" class="font-title text-title-md text-primary tabular-nums">2,150 rpm</span>
+            </div>
+
+            <div class="px-lg py-md flex items-center justify-between gap-sm">
+              <div class="flex flex-col">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Vehicle Speed</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary tabular-nums">PID 010D</span>
+              </div>
+              <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary tabular-nums">64 km/h</span>
+            </div>
+
+            <div class="px-lg py-md flex items-center justify-between gap-sm">
+              <div class="flex flex-col">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Instant Fuel Economy</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary tabular-nums">Calculated MAF</span>
+              </div>
+              <span data-design-text-token="title-md" class="font-title text-title-md text-healthy tabular-nums">13.4 km/L</span>
+            </div>
+
+            <div class="px-lg py-md flex items-center justify-between gap-sm">
+              <div class="flex flex-col">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Engine Coolant Temp</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary tabular-nums">PID 0105</span>
+              </div>
+              <span data-design-text-token="title-md" class="font-title text-title-md text-healthy tabular-nums">88 °C</span>
+            </div>
+
+            <div class="px-lg py-md flex items-center justify-between gap-sm">
+              <div class="flex flex-col">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Fuel Tank Level</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary tabular-nums">PID 012F</span>
+              </div>
+              <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary tabular-nums">62 % (38.4 L)</span>
+            </div>
+
+            <div class="px-lg py-md flex items-center justify-between gap-sm">
+              <div class="flex flex-col">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Battery / Module Voltage</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary tabular-nums">PID 0142</span>
+              </div>
+              <span data-design-text-token="title-md" class="font-title text-title-md text-healthy tabular-nums">14.2 V</span>
+            </div>
+
+            <div class="px-lg py-md flex items-center justify-between gap-sm">
+              <div class="flex flex-col">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Calculated Engine Load</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary tabular-nums">PID 0104</span>
+              </div>
+              <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary tabular-nums">34 %</span>
+            </div>
+
+            <div class="px-lg py-md flex items-center justify-between gap-sm">
+              <div class="flex flex-col">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Throttle Position</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary tabular-nums">PID 0111</span>
+              </div>
+              <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary tabular-nums">18.5 %</span>
+            </div>
+
+            <div class="px-lg py-md flex items-center justify-between gap-sm">
+              <div class="flex flex-col">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Intake Air Temperature</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary tabular-nums">PID 010F</span>
+              </div>
+              <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary tabular-nums">29 °C</span>
+            </div>
+
+            <div class="px-lg py-md flex items-center justify-between gap-sm">
+              <div class="flex flex-col">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Mass Air Flow (MAF)</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary tabular-nums">PID 0110</span>
+              </div>
+              <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary tabular-nums">11.4 g/s</span>
+            </div>
+
+            <div class="px-lg py-md flex items-center justify-between gap-sm">
+              <div class="flex flex-col">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Intake Manifold Pressure</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary tabular-nums">PID 010B</span>
+              </div>
+              <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary tabular-nums">54 kPa</span>
+            </div>
+
+            <div class="px-lg py-md flex items-center justify-between gap-sm">
+              <div class="flex flex-col">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Short-Term Fuel Trim B1</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary tabular-nums">PID 0106</span>
+              </div>
+              <span data-design-text-token="title-md" class="font-title text-title-md text-healthy tabular-nums">+1.6 %</span>
+            </div>
+
+            <div class="px-lg py-md flex items-center justify-between gap-sm">
+              <div class="flex flex-col">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Long-Term Fuel Trim B1</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary tabular-nums">PID 0107</span>
+              </div>
+              <span data-design-text-token="title-md" class="font-title text-title-md text-warning tabular-nums">+6.8 %</span>
+            </div>
+
+            <div class="px-lg py-md flex items-center justify-between gap-sm">
+              <div class="flex flex-col">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Ignition Timing Advance</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary tabular-nums">PID 010E</span>
+              </div>
+              <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary tabular-nums">+16.5 °</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- Bottom Navigation Bar (Material Design 3: Centered Highlighted Live) -->
+    <nav aria-label="Primary navigation" class="fixed bottom-0 left-0 right-0 z-30 max-w-md mx-auto bg-surface-secondary border-t border-outline px-sm py-sm">
+      <ul class="grid grid-cols-5 gap-xs items-end">
+        <li>
+          <a href="../home-dashboard/MainDashboard.html" class="flex flex-col items-center justify-center gap-xs py-xs rounded-md text-text-secondary hover:text-text-primary">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">dashboard</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Home</span>
+          </a>
+        </li>
+        <li>
+          <a href="../diagnostics/Diagnostics.html" class="flex flex-col items-center justify-center gap-xs py-xs rounded-md text-text-secondary hover:text-text-primary">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">monitoring</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Diagnostics</span>
+          </a>
+        </li>
+        <li>
+          <a href="../live-recorder/LiveRecorder.html" aria-current="page" class="flex flex-col items-center justify-center gap-xs pb-xs rounded-md text-primary">
+            <span class="w-11 h-11 -mt-4 rounded-full bg-primary text-on-primary border-2 border-surface flex items-center justify-center">
+              <span class="material-symbols-outlined text-headline-lg" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">sensors</span>
+            </span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Live</span>
+          </a>
+        </li>
+        <li>
+          <a href="../trip-details/TripDetails.html" class="flex flex-col items-center justify-center gap-xs py-xs rounded-md text-text-secondary hover:text-text-primary">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">route</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Trips</span>
+          </a>
+        </li>
+        <li>
+          <a href="../garage-settings/GarageSettings.html" class="flex flex-col items-center justify-center gap-xs py-xs rounded-md text-text-secondary hover:text-text-primary">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">directions_car</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Garage</span>
+          </a>
+        </li>
+      </ul>
+    </nav>
+
+  </div>
+
+  <script>
+    (function () {
+      var btn = document.getElementById('toggle-all-sensors');
+      var label = document.getElementById('toggle-all-label');
+      var sheet = document.getElementById('all-sensors-sheet');
+      if (btn && sheet) {
+        btn.addEventListener('click', function () {
+          var expanded = btn.getAttribute('aria-expanded') === 'true';
+          var next = !expanded;
+          btn.setAttribute('aria-expanded', next ? 'true' : 'false');
+          sheet.hidden = !next;
+          label.textContent = next ? 'Hide All Sensors (14 PIDs)' : 'View All Sensors (14 PIDs)';
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

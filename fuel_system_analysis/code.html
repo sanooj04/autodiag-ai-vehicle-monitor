@@ -1,0 +1,312 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AutoDiag AI — Fuel System Analysis</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'surface': '#080D16',
+        'on-surface': '#F5F7FA',
+        'surface-secondary': '#101824',
+        'on-surface-secondary': '#F5F7FA',
+        'surface-card': '#151F2E',
+        'on-surface-card': '#F5F7FA',
+        'surface-elevated': '#1C293D',
+        'on-surface-elevated': '#F5F7FA',
+        'primary': '#00C8FF',
+        'on-primary': '#001F2A',
+        'primary-container': '#003546',
+        'on-primary-container': '#BEE9FF',
+        'healthy': '#22C997',
+        'on-healthy': '#002115',
+        'healthy-container': '#003827',
+        'on-healthy-container': '#68FCC6',
+        'warning': '#FFB547',
+        'on-warning': '#291800',
+        'warning-container': '#452B00',
+        'on-warning-container': '#FFDDB4',
+        'critical': '#FF5263',
+        'on-critical': '#40000A',
+        'critical-container': '#680016',
+        'on-critical-container': '#FFDAD9',
+        'text-primary': '#F5F7FA',
+        'text-secondary': '#94A3B8',
+        'outline': '#263448',
+        'outline-subtle': '#1E293B',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        '2xl': '24px',
+        '3xl': '32px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.75px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'title-lg': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['13px', { lineHeight: '19px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.3px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '240ms',
+        'surface-exit': '160ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-primary selection:text-on-primary">
+  <div class="min-h-[884px] w-full max-w-md mx-auto bg-surface flex flex-col relative" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Contextual Detail Header -->
+    <header class="sticky top-0 z-20 bg-surface-secondary border-b border-outline px-lg py-md flex items-center justify-between gap-md">
+      <div class="flex items-center gap-sm min-w-0">
+        <a href="../home-dashboard/MainDashboard.html" aria-label="Back to Main Dashboard" class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-surface-card border border-outline text-text-primary transition-colors duration-state-change ease-state-change hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0">
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">arrow_back</span>
+        </a>
+        <div class="flex flex-col min-w-0">
+          <h1 data-design-text-token="title-lg" class="font-title text-title-lg text-text-primary truncate">Fuel System Analysis</h1>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary truncate">Honda Accord 2012 · 2.4L Petrol</span>
+        </div>
+      </div>
+
+      <!-- COMPONENT: button-icon -->
+      <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Refresh fuel telemetry" class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-surface-card border border-outline text-text-primary transition-colors duration-state-change ease-state-change hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0">
+        <span class="material-symbols-outlined text-title-lg" aria-hidden="true">sync</span>
+      </button>
+    </header>
+
+    <!-- Main Scrollable Analysis Content -->
+    <main class="flex-1 px-lg py-lg pb-24 flex flex-col gap-xl">
+
+      <!-- System Score & Classification Banner -->
+      <section aria-label="Fuel system status" class="rounded-lg bg-surface-card border border-outline p-lg flex flex-col gap-md">
+        <div class="flex flex-wrap items-center justify-between gap-sm">
+          <div class="flex items-center gap-sm">
+            <div class="w-10 h-10 rounded-md bg-warning-container text-warning flex items-center justify-center shrink-0" aria-hidden="true">
+              <span class="material-symbols-outlined text-title-lg">local_gas_station</span>
+            </div>
+            <div class="flex flex-col">
+              <span data-design-text-token="headline-md" class="font-headline text-headline-md text-text-primary tabular-nums">78 / 100</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-warning">Monitor</span>
+            </div>
+          </div>
+
+          <!-- COMPONENT: badge-status-warning -->
+          <span data-component-id="badge-status-warning" data-component-type="badge" data-component-variant="warning" role="status" class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-warning-container text-on-warning-container shrink-0">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Observed Abnormality</span>
+          </span>
+        </div>
+
+        <div class="rounded-md bg-surface-secondary border border-outline-subtle px-md py-sm flex items-center justify-between gap-sm">
+          <div class="flex items-center gap-xs text-healthy">
+            <span class="material-symbols-outlined text-body-md" aria-hidden="true">verified_user</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">0 Confirmed Faults (No P0171/P0172)</span>
+          </div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary tabular-nums">92% confidence</span>
+        </div>
+      </section>
+
+      <!-- AI Root-Cause Assessment -->
+      <section aria-label="AI root-cause assessment" class="rounded-lg bg-surface-card border border-outline p-lg flex flex-col gap-md">
+        <header class="flex items-center gap-sm">
+          <span class="material-symbols-outlined text-title-lg text-primary" aria-hidden="true">auto_awesome</span>
+          <h2 data-design-text-token="title-lg" class="font-title text-title-lg text-text-primary">AI Baseline Comparison</h2>
+        </header>
+
+        <p data-design-text-token="body-md" class="font-body text-body-md text-text-primary text-pretty">
+          Fuel efficiency has declined by 6% (11.8 km/L vs your 12.5 km/L historical baseline) alongside a gradual +6.8% upward drift in Long-Term Fuel Trim. This pattern typically points to mild injector deposit buildup or a partially restricted air filter rather than a failed sensor.
+        </p>
+
+        <!-- Dual-Line Baseline vs Current Chart -->
+        <div class="pt-sm flex flex-col gap-sm">
+          <div class="flex items-center justify-between gap-sm">
+            <div class="flex items-center gap-md">
+              <span class="inline-flex items-center gap-xs font-label text-label-sm text-primary">
+                <span class="w-2.5 h-0.5 bg-primary inline-block" aria-hidden="true"></span>
+                Current (11.8 km/L)
+              </span>
+              <span class="inline-flex items-center gap-xs font-label text-label-sm text-text-secondary">
+                <span class="w-2.5 h-0.5 bg-text-secondary inline-block" aria-hidden="true"></span>
+                Baseline (12.5 km/L)
+              </span>
+            </div>
+          </div>
+
+          <svg viewBox="0 0 320 100" class="w-full h-24 overflow-visible" role="img" aria-label="30-day fuel efficiency vs historical baseline">
+            <line x1="0" y1="20" x2="320" y2="20" stroke="currentColor" stroke-width="1" class="text-outline-subtle"></line>
+            <line x1="0" y1="60" x2="320" y2="60" stroke="currentColor" stroke-width="1" class="text-outline-subtle"></line>
+            <line x1="0" y1="28" x2="320" y2="28" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 4" class="text-text-secondary"></line>
+            <path d="M 8 34 C 60 36, 110 42, 160 48 C 210 54, 260 56, 312 52" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" class="text-primary"></path>
+          </svg>
+
+          <div class="flex items-center justify-between text-text-secondary">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">30d ago</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">15d ago</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-primary">Today</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Live & Historical OBD-II Parameters (2x2 Grid) -->
+      <section aria-label="OBD-II fuel parameters" class="flex flex-col gap-md">
+        <h2 data-design-text-token="title-lg" class="font-title text-title-lg text-text-primary">Key Telemetry Parameters</h2>
+
+        <div class="grid grid-cols-2 gap-md items-stretch">
+          <article class="h-full rounded-lg bg-surface-card border border-outline p-lg flex flex-col justify-between gap-sm">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-text-secondary">Long-Term Fuel Trim</span>
+            <div class="flex flex-col gap-xs">
+              <span data-design-text-token="headline-lg" class="font-headline text-headline-lg text-warning tabular-nums">+6.8%</span>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-secondary tabular-nums">Baseline: ±3.0%</span>
+            </div>
+          </article>
+
+          <article class="h-full rounded-lg bg-surface-card border border-outline p-lg flex flex-col justify-between gap-sm">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-text-secondary">Short-Term Fuel Trim</span>
+            <div class="flex flex-col gap-xs">
+              <span data-design-text-token="headline-lg" class="font-headline text-headline-lg text-healthy tabular-nums">+2.1%</span>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-secondary">Within normal range</span>
+            </div>
+          </article>
+
+          <article class="h-full rounded-lg bg-surface-card border border-outline p-lg flex flex-col justify-between gap-sm">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-text-secondary">Fuel Rail Pressure</span>
+            <div class="flex flex-col gap-xs">
+              <span data-design-text-token="headline-lg" class="font-headline text-headline-lg text-text-primary tabular-nums">348 kPa</span>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-healthy">Steady at idle</span>
+            </div>
+          </article>
+
+          <article class="h-full rounded-lg bg-surface-card border border-outline p-lg flex flex-col justify-between gap-sm">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-text-secondary">O2 Sensor B1S1</span>
+            <div class="flex flex-col gap-xs">
+              <span data-design-text-token="headline-lg" class="font-headline text-headline-lg text-text-primary tabular-nums">0.46 V</span>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-healthy">Normal switching</span>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- Recommended Action -->
+      <section aria-label="Recommended maintenance action" class="rounded-lg bg-surface-card border border-outline p-lg flex flex-col gap-md">
+        <div class="flex items-start gap-md">
+          <div class="w-9 h-9 rounded-md bg-warning-container text-warning flex items-center justify-center shrink-0" aria-hidden="true">
+            <span class="material-symbols-outlined text-title-lg">build</span>
+          </div>
+          <div class="flex flex-col gap-xs">
+            <h2 data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Fuel Injector &amp; Air Filter Check</h2>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-text-secondary text-pretty">
+              Inspect engine air filter element and consider fuel system cleaner within the next 1,200 km to restore your 12.5 km/L baseline.
+            </p>
+          </div>
+        </div>
+
+        <!-- COMPONENT: button-primary -->
+        <a href="../service-reminders/ServiceReminders.html" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="w-full inline-flex items-center justify-center gap-sm rounded-full bg-primary text-on-primary px-xl py-sm font-label transition-colors duration-state-change ease-state-change hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">Schedule Inspection</span>
+        </a>
+      </section>
+
+    </main>
+
+    <!-- Bottom Navigation Bar (Material Design 3: Centered Highlighted Live) -->
+    <nav aria-label="Primary navigation" class="fixed bottom-0 left-0 right-0 z-30 max-w-md mx-auto bg-surface-secondary border-t border-outline px-sm py-sm">
+      <ul class="grid grid-cols-5 gap-xs items-end">
+        <li>
+          <a href="../home-dashboard/MainDashboard.html" class="flex flex-col items-center justify-center gap-xs py-xs rounded-md text-text-secondary hover:text-text-primary">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">dashboard</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Home</span>
+          </a>
+        </li>
+        <li>
+          <a href="../diagnostics/Diagnostics.html" aria-current="page" class="flex flex-col items-center justify-center gap-xs py-xs rounded-md text-primary">
+            <span class="material-symbols-outlined text-title-lg" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">monitoring</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Diagnostics</span>
+          </a>
+        </li>
+        <li>
+          <a href="../live-recorder/LiveRecorder.html" class="flex flex-col items-center justify-center gap-xs pb-xs rounded-md text-text-secondary hover:text-text-primary">
+            <span class="w-11 h-11 -mt-4 rounded-full bg-surface-elevated text-text-secondary border-2 border-outline flex items-center justify-center">
+              <span class="material-symbols-outlined text-headline-lg" aria-hidden="true">sensors</span>
+            </span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Live</span>
+          </a>
+        </li>
+        <li>
+          <a href="../trip-details/TripDetails.html" class="flex flex-col items-center justify-center gap-xs py-xs rounded-md text-text-secondary hover:text-text-primary">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">route</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Trips</span>
+          </a>
+        </li>
+        <li>
+          <a href="../garage-settings/GarageSettings.html" class="flex flex-col items-center justify-center gap-xs py-xs rounded-md text-text-secondary hover:text-text-primary">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">directions_car</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Garage</span>
+          </a>
+        </li>
+      </ul>
+    </nav>
+
+  </div>
+
+
+</body></html>

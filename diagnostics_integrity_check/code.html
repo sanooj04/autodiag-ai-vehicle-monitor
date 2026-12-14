@@ -1,0 +1,425 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AutoDiag AI — Diagnostics &amp; Integrity Check</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'surface': '#080D16',
+        'on-surface': '#F5F7FA',
+        'surface-secondary': '#101824',
+        'on-surface-secondary': '#F5F7FA',
+        'surface-card': '#151F2E',
+        'on-surface-card': '#F5F7FA',
+        'surface-elevated': '#1C293D',
+        'on-surface-elevated': '#F5F7FA',
+        'primary': '#00C8FF',
+        'on-primary': '#001F2A',
+        'primary-container': '#003546',
+        'on-primary-container': '#BEE9FF',
+        'healthy': '#22C997',
+        'on-healthy': '#002115',
+        'healthy-container': '#003827',
+        'on-healthy-container': '#68FCC6',
+        'warning': '#FFB547',
+        'on-warning': '#291800',
+        'warning-container': '#452B00',
+        'on-warning-container': '#FFDDB4',
+        'critical': '#FF5263',
+        'on-critical': '#40000A',
+        'critical-container': '#680016',
+        'on-critical-container': '#FFDAD9',
+        'text-primary': '#F5F7FA',
+        'text-secondary': '#94A3B8',
+        'outline': '#263448',
+        'outline-subtle': '#1E293B',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        '2xl': '24px',
+        '3xl': '32px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.75px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'title-lg': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['13px', { lineHeight: '19px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.3px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '240ms',
+        'surface-exit': '160ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-primary selection:text-on-primary">
+  <div class="min-h-[884px] w-full max-w-md mx-auto bg-surface flex flex-col relative" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Top App Bar -->
+    <header class="sticky top-0 z-20 bg-surface-secondary border-b border-outline px-lg py-md flex items-center justify-between gap-md">
+      <div class="flex items-center gap-sm min-w-0">
+        <a href="../home-dashboard/MainDashboard.html" aria-label="Back to Main Dashboard" class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-surface-card border border-outline text-text-primary transition-colors duration-state-change ease-state-change hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0">
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">arrow_back</span>
+        </a>
+        <div class="flex flex-col min-w-0">
+          <h1 data-design-text-token="title-lg" class="font-title text-title-lg text-text-primary truncate">Diagnostics</h1>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary truncate tabular-nums">Honda Accord 2012 · ECU &amp; Integrity</span>
+        </div>
+      </div>
+
+      <!-- COMPONENT: badge-status-healthy -->
+      <span data-component-id="badge-status-healthy" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-healthy-container text-on-healthy-container shrink-0">
+        <span class="w-2 h-2 rounded-full bg-healthy" aria-hidden="true"></span>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm">OBD-II Ready</span>
+      </span>
+    </header>
+
+    <!-- Main Scrollable Content -->
+    <main class="flex-1 px-lg py-lg pb-24 flex flex-col gap-xl">
+
+      <!-- 1. Fault Code Search & AI Interpretation -->
+      <section aria-label="Fault code search and AI interpretation" class="rounded-lg bg-surface-card border border-outline p-lg flex flex-col gap-md">
+        <header class="flex items-center justify-between gap-sm">
+          <div class="flex items-center gap-sm">
+            <span class="material-symbols-outlined text-title-lg text-primary" aria-hidden="true">search</span>
+            <h2 data-design-text-token="title-lg" class="font-title text-title-lg text-text-primary">Fault Code &amp; AI Lookup</h2>
+          </div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-primary">AI Interpreter</span>
+        </header>
+
+        <div class="flex items-center gap-sm">
+          <div class="relative flex-1">
+            <label for="dtc-search" class="sr-only">Search OBD-II fault code</label>
+            <input id="dtc-search" type="text" value="P0171" placeholder="Enter DTC (e.g. P0171, P0420)" class="w-full rounded-full bg-surface-secondary border border-outline px-lg py-sm font-body text-body-md text-text-primary placeholder:text-text-secondary uppercase focus:border-primary focus:ring-1 focus:ring-primary">
+          </div>
+          <button id="dtc-lookup-btn" type="button" class="px-lg py-sm rounded-full bg-primary text-on-primary font-label text-label-md shrink-0 hover:opacity-90">Analyze</button>
+        </div>
+
+        <!-- Quick Example Chips -->
+        <div class="flex flex-wrap items-center gap-xs">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary mr-xs">Common:</span>
+          <button type="button" data-code="P0171" class="dtc-chip px-sm py-xs rounded-full bg-primary-container text-on-primary-container font-label text-label-sm">P0171</button>
+          <button type="button" data-code="P0420" class="dtc-chip px-sm py-xs rounded-full bg-surface-secondary border border-outline text-text-secondary font-label text-label-sm hover:text-text-primary">P0420</button>
+          <button type="button" data-code="P0300" class="dtc-chip px-sm py-xs rounded-full bg-surface-secondary border border-outline text-text-secondary font-label text-label-sm hover:text-text-primary">P0300</button>
+          <button type="button" data-code="P0128" class="dtc-chip px-sm py-xs rounded-full bg-surface-secondary border border-outline text-text-secondary font-label text-label-sm hover:text-text-primary">P0128</button>
+        </div>
+
+        <!-- AI Interpretation Result Card -->
+        <div class="rounded-md bg-surface-secondary border border-outline-subtle p-md flex flex-col gap-sm">
+          <div class="flex items-center justify-between gap-sm">
+            <div class="flex items-center gap-xs">
+              <span class="material-symbols-outlined text-title-md text-primary" aria-hidden="true">auto_awesome</span>
+              <span id="dtc-title" data-design-text-token="title-md" class="font-title text-title-md text-text-primary">P0171 · System Too Lean (Bank 1)</span>
+            </div>
+            <span id="dtc-severity" data-design-text-token="label-sm" class="font-label text-label-sm text-warning shrink-0">Monitor</span>
+          </div>
+
+          <p id="dtc-summary" data-design-text-token="body-sm" class="font-body text-body-sm text-text-secondary text-pretty">
+            ECU is adding extra fuel (+6.8% LTFT) to compensate for excess air or restricted fuel flow. On a 2012 Honda Accord 2.4L, check intake boot cracks, MAF sensor cleanliness, and fuel injector flow.
+          </p>
+
+          <div class="pt-xs border-t border-outline-subtle flex items-center justify-between gap-sm">
+            <span id="dtc-status" data-design-text-token="label-sm" class="font-label text-label-sm text-healthy">Not active on your vehicle (0 DTCs)</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary tabular-nums">94% AI match</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Hidden Fault Checks (Deep ECU Scan) -->
+      <section aria-label="Hidden fault checks" class="rounded-lg bg-surface-card border border-outline p-lg flex flex-col gap-md">
+        <header class="flex items-center justify-between gap-sm">
+          <div class="flex items-center gap-sm">
+            <div class="w-9 h-9 rounded-md bg-primary-container text-primary flex items-center justify-center shrink-0" aria-hidden="true">
+              <span class="material-symbols-outlined text-title-lg">troubleshoot</span>
+            </div>
+            <div class="flex flex-col">
+              <h2 data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Hidden Fault Checks</h2>
+              <span id="hidden-scan-time" data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary tabular-nums">Pending, shadow &amp; history codes</span>
+            </div>
+          </div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-healthy">Deep Scan</span>
+        </header>
+
+        <div class="grid grid-cols-3 gap-sm">
+          <div class="rounded-md bg-surface-secondary p-sm flex flex-col gap-xs">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary">Confirmed</span>
+            <span data-design-text-token="title-lg" class="font-title text-title-lg text-healthy tabular-nums">0</span>
+          </div>
+          <div class="rounded-md bg-surface-secondary p-sm flex flex-col gap-xs">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary">Pending</span>
+            <span data-design-text-token="title-lg" class="font-title text-title-lg text-healthy tabular-nums">0</span>
+          </div>
+          <div class="rounded-md bg-surface-secondary p-sm flex flex-col gap-xs">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary">Shadow/Hist</span>
+            <span data-design-text-token="title-lg" class="font-title text-title-lg text-warning tabular-nums">1</span>
+          </div>
+        </div>
+
+        <div class="rounded-md bg-surface-secondary border border-outline-subtle p-md flex items-center justify-between gap-sm">
+          <div class="flex flex-col">
+            <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Historical Shadow: P0171</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-secondary tabular-nums">Stored in ECM memory at 241,800 km · Cleared</span>
+          </div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-warning shrink-0">History</span>
+        </div>
+
+        <!-- COMPONENT: button-secondary -->
+        <button id="run-hidden-scan-btn" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="w-full inline-flex items-center justify-center gap-sm rounded-full bg-surface-elevated text-on-surface-elevated border border-outline px-xl py-sm font-label transition-colors duration-state-change ease-state-change hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          <span class="material-symbols-outlined text-title-md" aria-hidden="true">radar</span>
+          <span id="hidden-scan-label" data-design-text-token="label-lg" class="font-label text-label-lg">Run Hidden Fault Scan</span>
+        </button>
+      </section>
+
+      <!-- 3. Odometer KM Manipulation Check -->
+      <section aria-label="Odometer KM manipulation check" class="rounded-lg bg-surface-card border border-outline p-lg flex flex-col gap-md">
+        <header class="flex flex-wrap items-center justify-between gap-sm">
+          <div class="flex items-center gap-sm">
+            <div class="w-9 h-9 rounded-md bg-healthy-container text-healthy flex items-center justify-center shrink-0" aria-hidden="true">
+              <span class="material-symbols-outlined text-title-lg">verified</span>
+            </div>
+            <div class="flex flex-col">
+              <h2 data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Odometer Integrity Check</h2>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary">Cross-module KM verification</span>
+            </div>
+          </div>
+
+          <!-- COMPONENT: badge-status-healthy -->
+          <span data-component-id="badge-status-healthy" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-healthy-container text-on-healthy-container shrink-0">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">No Tampering</span>
+          </span>
+        </header>
+
+        <div class="divide-y divide-outline-subtle rounded-md bg-surface-secondary border border-outline-subtle overflow-hidden">
+          <div class="px-md py-sm flex items-center justify-between gap-sm">
+            <span data-design-text-token="body-md" class="font-body text-body-md text-text-secondary">Instrument Cluster</span>
+            <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary tabular-nums">250,000 km</span>
+          </div>
+          <div class="px-md py-sm flex items-center justify-between gap-sm">
+            <span data-design-text-token="body-md" class="font-body text-body-md text-text-secondary">Engine Control Module (ECM)</span>
+            <span data-design-text-token="title-md" class="font-title text-title-md text-healthy tabular-nums">250,012 km</span>
+          </div>
+          <div class="px-md py-sm flex items-center justify-between gap-sm">
+            <span data-design-text-token="body-md" class="font-body text-body-md text-text-secondary">ABS / VSA Wheel Counter</span>
+            <span data-design-text-token="title-md" class="font-title text-title-md text-healthy tabular-nums">249,994 km</span>
+          </div>
+        </div>
+
+        <p id="odo-verdict-text" data-design-text-token="body-sm" class="font-body text-body-sm text-text-secondary text-pretty tabular-nums">
+          Variance across ECU modules is 0.005% (within normal tire-wear tolerance). No odometer rollback or KM manipulation detected.
+        </p>
+
+        <!-- COMPONENT: button-primary -->
+        <button id="run-odo-check-btn" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="w-full inline-flex items-center justify-center gap-sm rounded-full bg-primary text-on-primary px-xl py-sm font-label transition-colors duration-state-change ease-state-change hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          <span class="material-symbols-outlined text-title-md" aria-hidden="true">fact_check</span>
+          <span id="odo-btn-label" data-design-text-token="label-lg" class="font-label text-label-lg">Verify Odometer Integrity</span>
+        </button>
+      </section>
+
+      <!-- Quick Diagnostic Tools -->
+      <section aria-label="Additional diagnostic tools" class="grid grid-cols-2 gap-md">
+        <a href="../live-data/LiveData.html" class="rounded-lg bg-surface-card border border-outline p-lg flex items-center justify-between gap-sm hover:border-primary">
+          <div class="flex items-center gap-sm">
+            <span class="material-symbols-outlined text-title-lg text-primary" aria-hidden="true">speed</span>
+            <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Live Data</span>
+          </div>
+          <span class="material-symbols-outlined text-title-md text-text-secondary" aria-hidden="true">chevron_right</span>
+        </a>
+
+        <a href="../data-recording/DataRecording.html" class="rounded-lg bg-surface-card border border-outline p-lg flex items-center justify-between gap-sm hover:border-primary">
+          <div class="flex items-center gap-sm">
+            <span class="material-symbols-outlined text-title-lg text-primary" aria-hidden="true">fiber_manual_record</span>
+            <span data-design-text-token="title-md" class="font-title text-title-md text-text-primary">Recorder</span>
+          </div>
+          <span class="material-symbols-outlined text-title-md text-text-secondary" aria-hidden="true">chevron_right</span>
+        </a>
+      </section>
+
+    </main>
+
+    <!-- Bottom Navigation Bar (Material Design 3: Centered Highlighted Live) -->
+    <nav aria-label="Primary navigation" class="fixed bottom-0 left-0 right-0 z-30 max-w-md mx-auto bg-surface-secondary border-t border-outline px-sm py-sm">
+      <ul class="grid grid-cols-5 gap-xs items-end">
+        <li>
+          <a href="../home-dashboard/MainDashboard.html" class="flex flex-col items-center justify-center gap-xs py-xs rounded-md text-text-secondary hover:text-text-primary">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">dashboard</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Home</span>
+          </a>
+        </li>
+        <li>
+          <a href="#diagnostics" aria-current="page" class="flex flex-col items-center justify-center gap-xs py-xs rounded-md text-primary">
+            <span class="material-symbols-outlined text-title-lg" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">monitoring</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Diagnostics</span>
+          </a>
+        </li>
+        <li>
+          <a href="../live-recorder/LiveRecorder.html" class="flex flex-col items-center justify-center gap-xs pb-xs rounded-md text-text-secondary hover:text-text-primary">
+            <span class="w-11 h-11 -mt-4 rounded-full bg-surface-elevated text-text-secondary border-2 border-outline flex items-center justify-center">
+              <span class="material-symbols-outlined text-headline-lg" aria-hidden="true">sensors</span>
+            </span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Live</span>
+          </a>
+        </li>
+        <li>
+          <a href="../trip-details/TripDetails.html" class="flex flex-col items-center justify-center gap-xs py-xs rounded-md text-text-secondary hover:text-text-primary">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">route</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Trips</span>
+          </a>
+        </li>
+        <li>
+          <a href="../garage-settings/GarageSettings.html" class="flex flex-col items-center justify-center gap-xs py-xs rounded-md text-text-secondary hover:text-text-primary">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">directions_car</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Garage</span>
+          </a>
+        </li>
+      </ul>
+    </nav>
+
+  </div>
+
+  <script>
+    (function () {
+      var dtcDb = {
+        P0171: {
+          title: 'P0171 · System Too Lean (Bank 1)',
+          severity: 'Monitor',
+          sevClass: 'font-label text-label-sm text-warning shrink-0',
+          summary: 'ECU is adding extra fuel (+6.8% LTFT) to compensate for excess air or restricted fuel flow. On a 2012 Honda Accord 2.4L, check intake boot cracks, MAF sensor cleanliness, and fuel injector flow.'
+        },
+        P0420: {
+          title: 'P0420 · Catalyst System Efficiency Below Threshold',
+          severity: 'Moderate',
+          sevClass: 'font-label text-label-sm text-warning shrink-0',
+          summary: 'Downstream O2 sensor indicates reduced catalytic converter oxygen storage. Often caused by aging catalyst at 250,000 km, exhaust leak, or sluggish O2 sensor.'
+        },
+        P0300: {
+          title: 'P0300 · Random/Multiple Cylinder Misfire',
+          severity: 'Critical',
+          sevClass: 'font-label text-label-sm text-critical shrink-0',
+          summary: 'Unburned fuel detected across multiple cylinders. Inspect ignition coils, iridium spark plugs, and fuel rail pressure immediately to protect the catalytic converter.'
+        },
+        P0128: {
+          title: 'P0128 · Coolant Thermostat Below Regulating Temp',
+          severity: 'Monitor',
+          sevClass: 'font-label text-label-sm text-warning shrink-0',
+          summary: 'Engine coolant is taking longer than normal to reach 85 °C operating temperature, typically indicating a thermostat stuck slightly open.'
+        }
+      };
+
+      var input = document.getElementById('dtc-search');
+      var lookupBtn = document.getElementById('dtc-lookup-btn');
+      var dtcTitle = document.getElementById('dtc-title');
+      var dtcSeverity = document.getElementById('dtc-severity');
+      var dtcSummary = document.getElementById('dtc-summary');
+
+      function showCode(code) {
+        var upper = (code || 'P0171').trim().toUpperCase();
+        var entry = dtcDb[upper] || {
+          title: upper + ' · Custom OBD-II Fault Code',
+          severity: 'Info',
+          sevClass: 'font-label text-label-sm text-primary shrink-0',
+          summary: 'AI Interpretation: Inspect freeze-frame sensor telemetry around the time ' + upper + ' was logged and compare against your 2012 Honda Accord baseline.'
+        };
+        dtcTitle.textContent = entry.title;
+        dtcSeverity.textContent = entry.severity;
+        dtcSeverity.className = entry.sevClass;
+        dtcSummary.textContent = entry.summary;
+      }
+
+      document.querySelectorAll('.dtc-chip').forEach(function (chip) {
+        chip.addEventListener('click', function () {
+          var code = chip.getAttribute('data-code');
+          input.value = code;
+          showCode(code);
+        });
+      });
+
+      if (lookupBtn) {
+        lookupBtn.addEventListener('click', function () {
+          showCode(input.value);
+        });
+      }
+
+      var hiddenBtn = document.getElementById('run-hidden-scan-btn');
+      var hiddenLabel = document.getElementById('hidden-scan-label');
+      var hiddenTime = document.getElementById('hidden-scan-time');
+      if (hiddenBtn) {
+        hiddenBtn.addEventListener('click', function () {
+          hiddenLabel.textContent = 'Deep Scan Complete (0 Active, 1 History)';
+          hiddenTime.textContent = 'Scanned just now · All ECU banks checked';
+        });
+      }
+
+      var odoBtn = document.getElementById('run-odo-check-btn');
+      var odoLabel = document.getElementById('odo-btn-label');
+      if (odoBtn) {
+        odoBtn.addEventListener('click', function () {
+          odoLabel.textContent = 'Verified: 250,000 km Authentic';
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

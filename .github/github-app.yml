@@ -1,0 +1,6 @@
+setup:
+  - name: Check Java and Gradle
+    run: |
+      java -version
+      chmod +x ./gradlew
+      ./gradlew --version
