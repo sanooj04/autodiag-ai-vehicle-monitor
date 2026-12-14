@@ -4,6 +4,7 @@ import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -13,10 +14,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -28,6 +32,7 @@ import com.autodiagi.vehiclemonitor.data.AppDatabase
 import com.autodiagi.vehiclemonitor.obd.transport.ConnectionState
 import com.autodiagi.vehiclemonitor.service.ObdForegroundService
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 
 @Composable
 fun VehicleHealthScreen() {
@@ -57,6 +62,7 @@ fun VehicleHealthScreen() {
     val scans by scansFlow.collectAsState(emptyList())
     val latestScan = scans.firstOrNull()
     val latestCoolant = obdState.readings.values.firstOrNull { it.reading.pid == "0105" }
+    val scope = rememberCoroutineScope()
     val coolantFresh = latestCoolant != null &&
         SystemClock.elapsedRealtime() - latestCoolant.elapsedRealtimeMillis in 0..10_000L &&
         obdState.connectionState == ConnectionState.ECU_CONNECTED
@@ -123,7 +129,26 @@ fun VehicleHealthScreen() {
         }
         items(alerts.size) { index ->
             val alert = alerts[index]
-            EvidenceCard(title = "${alert.severity}: ${alert.title}", detail = alert.detail)
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF142530)), shape = RoundedCornerShape(12.dp)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("${alert.severity}: ${alert.title}", color = Color(0xFFF1F6FA), fontWeight = FontWeight.Medium)
+                    Text(alert.detail, color = Color(0xFF90A6B6), fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            scope.launch {
+                                database.vehicleAlertDao().acknowledge(alert.id, System.currentTimeMillis())
+                            }
+                        }, enabled = alert.acknowledgedAtUtc == null) {
+                            Text(if (alert.acknowledgedAtUtc == null) "Acknowledge" else "Acknowledged")
+                        }
+                        TextButton(onClick = {
+                            scope.launch {
+                                database.vehicleAlertDao().resolve(alert.id, System.currentTimeMillis())
+                            }
+                        }) { Text("Resolve") }
+                    }
+                }
+            }
         }
     }
 }

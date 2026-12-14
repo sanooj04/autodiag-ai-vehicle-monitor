@@ -15,6 +15,8 @@ import androidx.core.app.NotificationCompat
 import androidx.room.withTransaction
 import com.autodiagi.vehiclemonitor.R
 import com.autodiagi.vehiclemonitor.analysis.FuelEstimator
+import com.autodiagi.vehiclemonitor.analysis.AlarmRuleEngine
+import com.autodiagi.vehiclemonitor.analysis.AlarmRuleResult
 import com.autodiagi.vehiclemonitor.analysis.TripAccumulator
 import com.autodiagi.vehiclemonitor.data.AppDatabase
 import com.autodiagi.vehiclemonitor.data.DiagnosticScanEntity
@@ -225,6 +227,8 @@ class ObdForegroundService : Service() {
         var tripAccumulator = TripAccumulator()
         var positiveRpmPolls = 0
         var zeroRpmPolls = 0
+        var coolantAlarmPolls = 0
+        var voltageAlarmPolls = 0
 
         while (serviceScope.isActive && activeTransport.isConnected()) {
             val sampleTimeUtc = System.currentTimeMillis()
@@ -268,6 +272,22 @@ class ObdForegroundService : Service() {
 
             val rpm = currentReadings.values.firstOrNull { it.reading.pid == "010C" }?.reading?.value
             val speed = currentReadings.values.firstOrNull { it.reading.pid == "010D" }?.reading?.value
+            val coolant = currentReadings.values.firstOrNull { it.reading.pid == "0105" }?.reading?.value
+            val voltage = currentReadings.values.firstOrNull { it.reading.pid == "0142" }?.reading?.value
+            val coolantRule = AlarmRuleEngine.coolant(coolant)
+            val voltageRule = AlarmRuleEngine.voltage(rpm != null && rpm > 0f, voltage)
+            coolantAlarmPolls = if (coolantRule.shouldTrigger) coolantAlarmPolls + 1 else 0
+            voltageAlarmPolls = if (voltageRule.shouldTrigger) voltageAlarmPolls + 1 else 0
+            if (coolantAlarmPolls >= 3) {
+                updateEvidenceAlert(database, vehicleId, coolantRule, sampleTimeUtc)
+            } else if (coolantRule.shouldResolve) {
+                database.vehicleAlertDao().resolveByType(vehicleId, coolantRule.type, sampleTimeUtc)
+            }
+            if (voltageAlarmPolls >= 3) {
+                updateEvidenceAlert(database, vehicleId, voltageRule, sampleTimeUtc)
+            } else if (voltageRule.shouldResolve) {
+                database.vehicleAlertDao().resolveByType(vehicleId, voltageRule.type, sampleTimeUtc)
+            }
             val fuelRate = currentReadings.values.firstOrNull { it.reading.pid == "015E" }?.reading?.value
             val maf = currentReadings.values.firstOrNull { it.reading.pid == "0110" }?.reading?.value
             val estimatedFuelRate = fuelRate ?: maf?.let { FuelEstimator.litersPerHourFromMaf(it.toDouble())?.toFloat() }
@@ -550,6 +570,42 @@ class ObdForegroundService : Service() {
             }
             percentage >= LOW_FUEL_RESOLVE_PERCENT -> dao.resolveByType(vehicleId, alertType, sample.timestampUtc)
         }
+    }
+
+    private suspend fun updateEvidenceAlert(
+        database: AppDatabase,
+        vehicleId: String?,
+        rule: AlarmRuleResult,
+        timestampUtc: Long
+    ) {
+        if (!rule.shouldTrigger || rule.detail == null) return
+        val dao = database.vehicleAlertDao()
+        if (dao.findOpenAlert(vehicleId, rule.type) != null) return
+        val sourcePid = when (rule.type) {
+            "coolant_over_temperature" -> "0105"
+            "low_running_voltage" -> "0142"
+            else -> null
+        }
+        val title = when (rule.type) {
+            "coolant_over_temperature" -> "Coolant temperature elevated"
+            "low_running_voltage" -> "Low voltage reported while engine runs"
+            else -> "Vehicle evidence alert"
+        }
+        val id = dao.insertAlert(
+            com.autodiagi.vehiclemonitor.data.VehicleAlertEntity(
+                vehicleId = vehicleId,
+                createdAtUtc = timestampUtc,
+                type = rule.type,
+                severity = "Warning",
+                title = title,
+                detail = rule.detail + " This is an evidence-based local alert, not a vehicle-specific diagnosis.",
+                sourcePid = sourcePid,
+                sourceValue = null,
+                acknowledgedAtUtc = null,
+                resolvedAtUtc = null
+            )
+        )
+        postAlertNotification(id, title, rule.detail)
     }
 
     private suspend fun syncDtcAlerts(

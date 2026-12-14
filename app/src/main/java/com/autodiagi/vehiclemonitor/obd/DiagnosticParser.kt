@@ -25,10 +25,17 @@ object DiagnosticParser {
 
         val codes = matchingFrames.flatMap { frame ->
             val payload = frame.data
-            if (payload.isEmpty() || payload.size % 2 != 0) {
+            val codeBytes = if (mode == DiagnosticMode.STORED && payload.size >= 4 &&
+                payload[0] in 1..0x7F && payload.size == 1 + payload[0] * 2
+            ) {
+                payload.drop(1)
+            } else {
+                payload
+            }
+            if (codeBytes.isEmpty() || codeBytes.size % 2 != 0) {
                 return DiagnosticScanResult.Failed("Malformed ${mode.label.lowercase()} DTC response")
             }
-            payload.chunked(2).mapNotNull { bytes ->
+            codeBytes.chunked(2).mapNotNull { bytes ->
                 if (bytes[0] == 0 && bytes[1] == 0) return@mapNotNull null
                 DiagnosticTroubleCode(decodeCode(bytes[0], bytes[1]), mode, frame.header)
             }

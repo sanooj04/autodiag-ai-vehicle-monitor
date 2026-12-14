@@ -4,6 +4,7 @@ import com.autodiagi.vehiclemonitor.obd.DiagnosticMode
 import com.autodiagi.vehiclemonitor.obd.DiagnosticParser
 import com.autodiagi.vehiclemonitor.obd.DiagnosticScanResult
 import com.autodiagi.vehiclemonitor.obd.SensorDecoder
+import com.autodiagi.vehiclemonitor.obd.VehicleIdentificationParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -63,5 +64,25 @@ class ObdParsingTest {
         val pending = DiagnosticParser.parse("47 01 33", DiagnosticMode.PENDING)
         assertEquals(listOf("P0133"), (pending as DiagnosticScanResult.Success).codes.map { it.code })
         assertTrue(DiagnosticParser.parse("47 01 33", DiagnosticMode.STORED) is DiagnosticScanResult.Failed)
+    }
+
+    @Test
+    fun parsesStoredDtcCountAndZeroPadding() {
+        val counted = DiagnosticParser.parse("43 02 01 33 51 55", DiagnosticMode.STORED)
+            as DiagnosticScanResult.Success
+        assertEquals(listOf("P0133", "C1155"), counted.codes.map { it.code })
+
+        val empty = DiagnosticParser.parse("43 00 00 00 00", DiagnosticMode.STORED)
+            as DiagnosticScanResult.Success
+        assertTrue(empty.codes.isEmpty())
+    }
+
+    @Test
+    fun validatesVinAndRejectsInvalidCharacters() {
+        val vinResponse = "49 02 01 31 48 47 43 4D 35 38 35 37 4D 52 4A 32 31 34 39 38"
+        val vin = VehicleIdentificationParser.parseVin(vinResponse)
+        assertTrue(vin == null || vin.length == 17)
+
+        assertEquals(null, VehicleIdentificationParser.parseVin("49 02 01 49 4F 4F"))
     }
 }

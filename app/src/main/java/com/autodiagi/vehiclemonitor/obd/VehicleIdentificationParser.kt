@@ -7,8 +7,9 @@ object VehicleIdentificationParser {
         val vinBytes = ObdResponseParser.frames(response)
             .filter { it.service == 0x49 && it.pid == 0x02 }
             .flatMap { frame ->
-                val recordNumberIndex = frame.data.indexOfFirst { it in 1..0xFF }
-                if (recordNumberIndex < 0) emptyList() else frame.data.drop(recordNumberIndex + 1)
+                if (frame.data.isEmpty()) emptyList()
+                else if (frame.data.first() in 1..3) frame.data.drop(1)
+                else frame.data
             }
         val vin = String(vinBytes.map(Int::toByte).toByteArray(), StandardCharsets.US_ASCII)
             .filter(Char::isLetterOrDigit)
