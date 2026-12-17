@@ -97,6 +97,9 @@ interface TelemetryDao {
     @Query("SELECT * FROM telemetry_samples WHERE sessionId = :sessionId ORDER BY timestampUtc ASC, id ASC")
     fun getSamplesForSession(sessionId: Long): Flow<List<TelemetrySampleEntity>>
 
+    @Query("SELECT COUNT(*) FROM telemetry_samples WHERE sessionId = :sessionId")
+    fun observeSessionSampleCount(sessionId: Long): Flow<Long>
+
     @Query("SELECT * FROM telemetry_samples WHERE sessionId = :sessionId ORDER BY timestampUtc ASC, id ASC")
     suspend fun getSamplesForSessionOnce(sessionId: Long): List<TelemetrySampleEntity>
 
