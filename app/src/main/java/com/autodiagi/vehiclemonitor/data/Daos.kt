@@ -97,6 +97,12 @@ interface TelemetryDao {
     @Query("SELECT * FROM telemetry_samples WHERE sessionId = :sessionId ORDER BY timestampUtc ASC, id ASC")
     fun getSamplesForSession(sessionId: Long): Flow<List<TelemetrySampleEntity>>
 
+    @Query("SELECT * FROM telemetry_samples WHERE sessionId = :sessionId ORDER BY timestampUtc ASC, id ASC")
+    suspend fun getSamplesForSessionOnce(sessionId: Long): List<TelemetrySampleEntity>
+
+    @Query("SELECT * FROM telemetry_samples WHERE sessionId = :sessionId ORDER BY elapsedRealtimeMillis ASC, id ASC LIMIT :limit")
+    suspend fun getSamplesForSessionLimited(sessionId: Long, limit: Int): List<TelemetrySampleEntity>
+
     @Query("SELECT * FROM telemetry_samples WHERE sessionId = :sessionId ORDER BY timestampUtc DESC, id DESC LIMIT 1")
     suspend fun getLatestSample(sessionId: Long): TelemetrySampleEntity?
 
@@ -193,4 +199,29 @@ interface VehicleAlertDao {
 
     @Query("UPDATE vehicle_alerts SET resolvedAtUtc = :timestampUtc WHERE vehicleId IS :vehicleId AND type = :type AND resolvedAtUtc IS NULL")
     suspend fun resolveByType(vehicleId: String?, type: String, timestampUtc: Long)
+}
+
+@Dao
+interface VehicleAbnormalityDao {
+    @Insert
+    suspend fun insert(event: VehicleAbnormalityEventEntity): Long
+
+    @Update
+    suspend fun update(event: VehicleAbnormalityEventEntity)
+
+    @Query("SELECT * FROM vehicle_abnormality_events WHERE vehicleId IS :vehicleId ORDER BY startTimeUtc DESC")
+    fun getForVehicle(vehicleId: String): Flow<List<VehicleAbnormalityEventEntity>>
+
+    @Query(
+        """SELECT * FROM vehicle_abnormality_events
+        WHERE vehicleId IS :vehicleId AND type = :type AND sessionId IS :sessionId AND endTimeUtc IS NULL
+        ORDER BY startTimeUtc DESC LIMIT 1"""
+    )
+    suspend fun findOpen(vehicleId: String?, type: String, sessionId: Long?): VehicleAbnormalityEventEntity?
+
+    @Query(
+        """UPDATE vehicle_abnormality_events SET endTimeUtc = :timestampUtc
+        WHERE vehicleId IS :vehicleId AND type = :type AND endTimeUtc IS NULL"""
+    )
+    suspend fun resolveOpen(vehicleId: String?, type: String, timestampUtc: Long)
 }

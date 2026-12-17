@@ -6,6 +6,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -46,6 +47,9 @@ class WifiTcpTransport(private val context: Context? = null) : ObdTransport {
             connected.set(true)
             _connectionState.value = ConnectionState.CONNECTED_ADAPTER
             true
+        } catch (cancelled: CancellationException) {
+            disconnect()
+            throw cancelled
         } catch (_: Exception) {
             disconnect()
             _connectionState.value = ConnectionState.CONNECTION_FAILED
@@ -108,7 +112,7 @@ class WifiTcpTransport(private val context: Context? = null) : ObdTransport {
 
     private fun isAllowedCommand(command: String): Boolean {
         val normalized = command.trim().uppercase()
-        return normalized in setOf("ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0", "ATI", "03", "04", "07", "0A") ||
+        return normalized in setOf("ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0", "ATI", "03", "04", "07", "0A", "0200", "0600") ||
             normalized.matches(Regex("01[0-9A-F]{2}")) ||
             normalized.matches(Regex("09(?:00|02)"))
     }

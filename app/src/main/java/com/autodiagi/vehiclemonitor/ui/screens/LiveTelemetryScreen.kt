@@ -1,134 +1,463 @@
 package com.autodiagi.vehiclemonitor.ui.screens
 
+import com.autodiagi.vehiclemonitor.ui.*
+
 import android.os.SystemClock
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.navigation.NavController
+import com.autodiagi.vehiclemonitor.analysis.FuelDisplay
+import com.autodiagi.vehiclemonitor.analysis.FuelDisplayCalculator
+import com.autodiagi.vehiclemonitor.analysis.FuelEstimator
+import com.autodiagi.vehiclemonitor.data.AppDatabase
+import com.autodiagi.vehiclemonitor.data.TelemetrySampleEntity
+import com.autodiagi.vehiclemonitor.obd.SensorReading
+import com.autodiagi.vehiclemonitor.obd.transport.ConnectionState
 import com.autodiagi.vehiclemonitor.service.ObdForegroundService
 import com.autodiagi.vehiclemonitor.service.TimedSensorReading
-import com.autodiagi.vehiclemonitor.obd.transport.ConnectionState
+import kotlinx.coroutines.flow.emptyFlow
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 
+private const val FRESHNESS_WINDOW_MILLIS = 10_000L
+private val Background = Night
+private val Surface = Panel
+private val Muted = MutedText
+private val Cyan = Electric
+
 @Composable
-fun LiveTelemetryScreen() {
+fun LiveTelemetryScreen(navController: NavController, initialPid: String? = null) {
+    val context = LocalContext.current
+    val database = remember(context) { AppDatabase.getDatabase(context) }
+    val profile by database.vehicleDao().getVehicleProfile().collectAsState(null)
+    val sessions by database.recordingSessionDao().getAllSessions().collectAsState(emptyList())
     val state by ObdForegroundService.state.collectAsState()
     val live = state.connectionState == ConnectionState.ECU_CONNECTED
+    val ageNow = SystemClock.elapsedRealtime()
     val readings = state.readings.values.sortedBy { it.reading.name }
+    val freshReadings = readings.filter {
+        live && ageNow - it.elapsedRealtimeMillis in 0..FRESHNESS_WINDOW_MILLIS
+    }
+
+    fun reading(pid: String): TimedSensorReading? = readings.firstOrNull { it.reading.pid == pid }
+    fun fresh(pid: String): TimedSensorReading? = reading(pid)?.takeIf {
+        live && ageNow - it.elapsedRealtimeMillis in 0..FRESHNESS_WINDOW_MILLIS
+    }
+
+    val rpm = fresh("010C")
+    val speed = fresh("010D")
+    val coolant = fresh("0105")
+    val moduleVoltage = fresh("0142")
+    val directFuelRate = fresh("015E")
+    val estimatedFuelRate = readings.firstOrNull {
+        it.reading.name.contains("Estimated Fuel Rate") &&
+            live && ageNow - it.elapsedRealtimeMillis in 0..FRESHNESS_WINDOW_MILLIS
+    }
+    val fuelRate = directFuelRate ?: estimatedFuelRate
+    val fuelDisplay = remember(speed?.reading?.value, fuelRate?.reading?.value, estimatedFuelRate) {
+        FuelDisplayCalculator.calculate(
+            speedKmh = speed?.reading?.value?.toDouble(),
+            fuelRateLph = fuelRate?.reading?.value?.toDouble(),
+            estimated = estimatedFuelRate != null
+        )
+    }
+    val fuelLevel = fresh("012F")?.reading?.value?.toDouble()
+    val capacity = profile?.fuelTankCapacityLiters?.toDouble()
+    val remainingLiters = FuelEstimator.remainingLiters(fuelLevel, capacity)
+    val completed = sessions.filter { it.vehicleId == profile?.id && it.status == "completed" }
+    val matchedFuelSessions = completed.filter {
+        it.distanceKm != null && it.fuelConsumedLiters != null && it.fuelConsumedLiters > 0.0
+    }
+    val totalDistance = matchedFuelSessions.sumOf { it.distanceKm ?: 0.0 }
+    val totalFuel = matchedFuelSessions.sumOf { it.fuelConsumedLiters ?: 0.0 }
+    val historicalEconomy = if (totalDistance > 0 && totalFuel > 0) totalDistance / totalFuel else null
+    val estimatedRange = FuelEstimator.estimatedRangeKm(remainingLiters, historicalEconomy)
+    val sampleFlow = remember(state.activeSessionId) {
+        state.activeSessionId?.let { database.telemetryDao().getSamplesForSession(it) } ?: emptyFlow()
+    }
+    val activeSamples by sampleFlow.collectAsState(emptyList())
+    var selectedCategory by remember { mutableStateOf("All") }
+    var showAllSensors by remember { mutableStateOf(false) }
+    var selectedPid by remember(initialPid) { mutableStateOf(initialPid) }
+    var favorites by remember { mutableStateOf(setOf("010C", "010D", "0105", "0142")) }
+    var chartRangeMillis by remember { mutableStateOf(60_000L) }
+
+    val categories = listOf("All", "Favourites", "Engine", "Fuel", "Air", "Electrical", "Other")
+    val visible = readings.filter { timed ->
+        when (selectedCategory) {
+            "Favourites" -> timed.reading.pid in favorites
+            else -> sensorCategory(timed.reading.pid) == selectedCategory || selectedCategory == "All"
+        }
+    }
+    val load = fresh("0104")?.reading?.value
+    val throttle = fresh("0111")?.reading?.value
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(Color(0xFF0C1822)).padding(16.dp),
+        modifier = Modifier.fillMaxSize().background(Background).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text("Live Data", color = Color(0xFFF1F6FA), fontSize = 23.sp, fontWeight = FontWeight.Bold)
-            Text(
-                if (live) state.message else "No live ECU data • ${state.message}",
-                color = if (live) Color(0xFF42E3B3) else Color(0xFF90A6B6),
-                modifier = Modifier.padding(top = 4.dp)
-            )
-        }
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF142530)), shape = RoundedCornerShape(14.dp)) {
-                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text("Live Data", color = Color(0xFFF1F6FA), fontSize = 23.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        if (state.isRecording) "Automatic engine-on recording active" else "Automatic recording is armed by a verified connection",
-                        color = Color(0xFFF1F6FA),
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "A session starts only after sustained non-zero ECU RPM, includes stationary idle, and ends only after confirmed zero RPM. Missing fuel data is left unavailable.",
-                        color = Color(0xFF90A6B6),
+                        profile?.let { "${it.make} ${it.model} ${it.year.takeIf { year -> year > 0 } ?: ""}".trim() }
+                            ?: "Vehicle profile not selected",
+                        color = Muted,
                         fontSize = 12.sp
                     )
                 }
-            }
-        }
-        item {
-            Text("Telemetry", color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold, fontSize = 18.sp)
-        }
-        if (readings.isEmpty()) {
-            item {
-                EmptyStateCard(
-                    title = "No valid telemetry samples",
-                    detail = "Connect a verified adapter and ECU. Unsupported, missing, or malformed readings are not replaced with sample values."
+                Text(
+                    when (state.connectionState) {
+                        ConnectionState.ECU_CONNECTED -> if (freshReadings.isNotEmpty()) "ECU verified" else "Stale telemetry"
+                        ConnectionState.CONNECTING,
+                        ConnectionState.CONNECTED_ADAPTER,
+                        ConnectionState.INITIALIZING_ELM,
+                        ConnectionState.DETECTING_PROTOCOL -> "Connecting"
+                        else -> "Offline"
+                    },
+                    color = if (live && freshReadings.isNotEmpty()) Color(0xFF35D9B1) else Muted,
+                    fontWeight = FontWeight.Bold
                 )
             }
         }
-        items(readings, key = { it.reading.name }) { sample ->
-            TelemetryReadingCard(sample = sample, live = live)
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(16.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (state.isRecording && state.manualRecordingRequested) "Recording manual session"
+                            else if (state.isRecording) "Recording verified engine-on session"
+                            else "Automatic recording armed while connected",
+                            color = Color(0xFFF1F6FA),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            if (state.isRecording) "${activeSamples.size} persisted samples • session ${state.activeSessionId}"
+                            else if (state.manualRecordingRequested) "Manual session is starting…"
+                            else "Auto starts after sustained fresh RPM; engine-off ends it. Idle is included.",
+                            color = Muted,
+                            fontSize = 11.sp
+                        )
+                    }
+                    when {
+                        state.manualRecordingRequested && state.isRecording -> TextButton(onClick = {
+                            context.startService(
+                                android.content.Intent(context, ObdForegroundService::class.java)
+                                    .setAction(ObdForegroundService.ACTION_STOP_RECORDING)
+                            )
+                        }) { Text("Stop") }
+                        state.manualRecordingRequested -> TextButton(onClick = {}, enabled = false) { Text("Starting…") }
+                        state.isRecording -> TextButton(onClick = {}, enabled = false) { Text("Auto") }
+                        else -> Button(
+                            enabled = live && !state.scanInProgress,
+                            onClick = {
+                                context.startService(
+                                    android.content.Intent(context, ObdForegroundService::class.java)
+                                        .setAction(ObdForegroundService.ACTION_START_RECORDING)
+                                )
+                            }
+                        ) { Text("Record") }
+                    }
+                    TextButton(onClick = { navController.navigate("trips") }) { Text("History") }
+                }
+            }
         }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF142530))) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("Fuel", color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                LiveGaugeCard("Engine RPM", rpm, "RPM", 0xFF04BCE5.toInt(), Modifier.weight(1f)) {
+                    selectedPid = "010C"
+                }
+                LiveGaugeCard("Vehicle speed", speed, "km/h", 0xFF35D9B1.toInt(), Modifier.weight(1f)) {
+                    selectedPid = "010D"
+                }
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                LiveValueCard("Instant fuel economy", fuelDisplayText(fuelDisplay), "015E / MAF provenance", Modifier.weight(1f)) {
+                    selectedPid = "015E"
+                }
+                LiveValueCard(
+                    "Coolant temperature",
+                    coolant?.let { "${it.reading.value.toInt()} °C" } ?: unavailableText(live, reading("0105")),
+                    "ECU PID 0105",
+                    Modifier.weight(1f)
+                ) { selectedPid = "0105" }
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                LiveValueCard(
+                    "Fuel level",
+                    fuelLevel?.let { "${it.fmt()}%" } ?: unavailableText(live, reading("012F")),
+                    remainingLiters?.let { "${it.fmt()} L • estimate" } ?: "Tank capacity not configured",
+                    Modifier.weight(1f)
+                ) { selectedPid = "012F" }
+                LiveValueCard(
+                    "Module voltage",
+                    moduleVoltage?.let { "${it.reading.value.fmt()} V" } ?: unavailableText(live, reading("0142")),
+                    "ECU PID 0142 • not a battery health diagnosis",
+                    Modifier.weight(1f)
+                ) { selectedPid = "0142" }
+            }
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(16.dp)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SensorBar("Calculated engine load", load)
+                    SensorBar("Throttle position", throttle)
                     Text(
-                        "Fuel rate is shown only when supported and valid. MAF estimates require an explicitly petrol/gasoline vehicle profile; economy is calculated from integrated trip distance and fuel, not from a stationary snapshot.",
-                        color = Color(0xFF90A6B6),
-                        fontSize = 12.sp
+                        "Range estimate: ${estimatedRange?.let { "${it.fmt()} km • based on recorded economy" } ?: "Unavailable; requires measured fuel level, entered tank capacity and recorded economy"}",
+                        color = Muted,
+                        fontSize = 11.sp
                     )
                 }
             }
         }
         item {
-            Text(
-                "Gemini is optional and not configured in this build. Local recording does not depend on network AI.",
-                color = Color(0xFF90A6B6),
-                fontSize = 12.sp
-            )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Supported sensors", color = Color(0xFFF1F6FA), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                TextButton(onClick = { showAllSensors = !showAllSensors }) {
+                Text(if (showAllSensors) "Hide all (${readings.size})" else "Show all (${readings.size})")
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                categories.forEach { category ->
+                    TextButton(onClick = { selectedCategory = category }) {
+                        Text(category, color = if (category == selectedCategory) Cyan else Muted)
+                    }
+                }
+            }
+        }
+        if (showAllSensors) {
+            if (visible.isEmpty()) {
+                item {
+                    EmptyStateCard(
+                        title = "No fresh supported sensors",
+                        detail = if (live) "No valid fresh samples match this category. Unsupported and stale values are not filled with defaults."
+                        else "Connect to a verified ECU to see live values."
+                    )
+                }
+            }
+            items(visible, key = { "sensor-${it.reading.pid}-${it.reading.name}" }) { timed ->
+                TelemetryReadingCard(
+                    sample = timed,
+                    connected = live,
+                    isFavorite = timed.reading.pid in favorites,
+                    onSelect = { selectedPid = timed.reading.pid },
+                    onToggleFavorite = {
+                        favorites = if (timed.reading.pid in favorites) favorites - timed.reading.pid
+                        else favorites + timed.reading.pid
+                    }
+                )
+            }
+        }
+        selectedPid?.let { pid ->
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(16.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Recorded sensor graph • PID $pid", color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold)
+                            TextButton(onClick = { selectedPid = null }) { Text("Close") }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf(30_000L to "30s", 60_000L to "60s", 300_000L to "5m", Long.MAX_VALUE to "Session")
+                                .forEach { (range, label) -> TextButton(onClick = { chartRangeMillis = range }) { Text(label) } }
+                        }
+                        TelemetryTimeSeriesChart(activeSamples, pid, chartRangeMillis)
+                    }
+                }
+            }
+        }
+        item {
+            TextButton(onClick = { navController.navigate("trips") }) {
+                Text("Open saved sessions, reports and CSV export")
+            }
         }
     }
 }
 
 @Composable
-private fun TelemetryReadingCard(sample: TimedSensorReading, live: Boolean) {
-    val ageMillis = (SystemClock.elapsedRealtime() - sample.elapsedRealtimeMillis).coerceAtLeast(0L)
-    val fresh = live && ageMillis <= FRESHNESS_WINDOW_MILLIS
-    val status = when {
-        fresh -> "Live • ${ageMillis / 1000}s old"
-        live -> "Stale • ${ageMillis / 1000}s old"
-        else -> "Historical • ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date(sample.timestampUtc))}"
-    }
-    val value = if (live && !fresh) "Unavailable" else formatValue(sample.reading.value)
+private fun LiveGaugeCard(
+    title: String,
+    sample: TimedSensorReading?,
+    unit: String,
+    tint: Int,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
     Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF142530)),
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.clickable(onClick = onClick),
+        colors = CardDefaults.cardColors(containerColor = Surface),
+        shape = RoundedCornerShape(18.dp)
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(sample.reading.name, color = Color(0xFF90A6B6), fontSize = 13.sp)
+        Column(
+            Modifier.fillMaxWidth().padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(title, color = Muted, fontSize = 12.sp)
+            Canvas(Modifier.size(104.dp)) {
+                drawArc(Color(0xFF2C3A49), -215f, 250f, false, style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round))
+                val valueColor = Color(tint)
+                if (sample != null) {
+                    drawArc(valueColor, -215f, 250f, false, style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round))
+                }
+            }
             Text(
-                "$value ${sample.reading.unit}".trim(),
-                color = if (fresh) Color(0xFF42E3B3) else Color(0xFFF1F6FA),
-                fontSize = 22.sp,
+                sample?.let { formatReading(it.reading.value) } ?: "—",
+                color = Color(0xFFF1F6FA),
+                fontSize = 25.sp,
                 fontWeight = FontWeight.Bold
             )
-            Text("$status • PID ${sample.reading.pid}", color = Color(0xFF90A6B6), fontSize = 11.sp)
+            Text(unit, color = if (sample == null) Muted else Color(tint), fontSize = 12.sp)
+            Text(sample?.let { sampleAge(it) } ?: "Unavailable", color = Muted, fontSize = 10.sp)
         }
     }
 }
 
-private fun formatValue(value: Float): String {
-    if (value % 1f == 0f) return value.toLong().toString()
-    return String.format(Locale.getDefault(), "%.1f", value)
+@Composable
+private fun LiveValueCard(title: String, value: String, detail: String, modifier: Modifier, onClick: () -> Unit) {
+    Card(
+        modifier = modifier.clickable(onClick = onClick),
+        colors = CardDefaults.cardColors(containerColor = Surface),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(title, color = Muted, fontSize = 12.sp)
+            Text(value, color = Color(0xFFF1F6FA), fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(detail, color = Muted, fontSize = 10.sp)
+        }
+    }
 }
 
-private const val FRESHNESS_WINDOW_MILLIS = 10_000L
+@Composable
+private fun SensorBar(label: String, value: Float?) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(label, color = Muted, fontSize = 12.sp)
+            Text(value?.let { "${it.fmt()}%" } ?: "Unavailable", color = Color(0xFFF1F6FA), fontWeight = FontWeight.SemiBold)
+        }
+        LinearProgressIndicator(
+            progress = { value?.takeIf { it.isFinite() && it in 0f..100f }?.div(100f) ?: 0f },
+            modifier = Modifier.fillMaxWidth(),
+            color = Cyan,
+            trackColor = Color(0xFF2C3A49)
+        )
+    }
+}
+
+@Composable
+private fun TelemetryReadingCard(
+    sample: TimedSensorReading,
+    connected: Boolean,
+    isFavorite: Boolean,
+    onSelect: () -> Unit,
+    onToggleFavorite: () -> Unit
+) {
+    val ageMillis = (SystemClock.elapsedRealtime() - sample.elapsedRealtimeMillis).coerceAtLeast(0L)
+    val fresh = connected && ageMillis <= FRESHNESS_WINDOW_MILLIS
+    val status = when {
+        fresh -> "Live • ${ageMillis / 1000}s old • ${sample.quality}"
+        connected -> "Stale • ${ageMillis / 1000}s old"
+        else -> "Historical • ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date(sample.timestampUtc))}"
+    }
+    Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(14.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f).clickable(onClick = onSelect), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(sample.reading.name, color = Muted, fontSize = 12.sp)
+                Text(
+                    if (connected && !fresh) "Unavailable" else "${formatReading(sample.reading.value)} ${sample.reading.unit}",
+                    color = if (fresh) Color(0xFF35D9B1) else Color(0xFFF1F6FA),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text("$status • ECU PID ${sample.reading.pid}", color = Muted, fontSize = 10.sp)
+            }
+            TextButton(onClick = onToggleFavorite) { Text(if (isFavorite) "★" else "☆", color = Cyan, fontSize = 20.sp) }
+        }
+    }
+}
+
+private fun fuelDisplayText(display: FuelDisplay): String = when (display) {
+    is FuelDisplay.ConsumptionRate -> "${display.litersPerHour.fmt()} L/h${if (display.estimated) " • estimate" else ""}"
+    is FuelDisplay.Economy -> "${display.kilometersPerLiter.fmt()} km/L${if (display.estimated) " • estimate" else ""}"
+    FuelDisplay.FuelCut -> "Fuel cut"
+    FuelDisplay.Unavailable -> "Unavailable"
+}
+
+private fun unavailableText(live: Boolean, sample: TimedSensorReading?): String = when {
+    sample != null && live -> "Stale"
+    live -> "Unsupported / unavailable"
+    else -> "—"
+}
+
+private fun sensorCategory(pid: String): String = when (pid) {
+    "010C", "010D", "0105", "0104", "0111" -> "Engine"
+    "0103", "0106", "0107", "0108", "0109", "012F", "015E" -> "Fuel"
+    "010A", "010B", "010F", "0110", "012C", "012D", "012E", "0133" -> "Air"
+    "0142" -> "Electrical"
+    else -> "Other"
+}
+
+private fun sampleAge(sample: TimedSensorReading): String {
+    val age = (SystemClock.elapsedRealtime() - sample.elapsedRealtimeMillis).coerceAtLeast(0L)
+    return if (age <= FRESHNESS_WINDOW_MILLIS) "Live • ${age / 1000}s old" else "Stale • ${age / 1000}s old"
+}
+
+private fun formatReading(value: Float): String =
+    if (value % 1f == 0f) value.toLong().toString() else String.format(Locale.getDefault(), "%.1f", value)
+
+private fun Float.fmt(): String = String.format(Locale.getDefault(), "%.1f", this)
+private fun Double.fmt(): String = String.format(Locale.getDefault(), "%.1f", this)

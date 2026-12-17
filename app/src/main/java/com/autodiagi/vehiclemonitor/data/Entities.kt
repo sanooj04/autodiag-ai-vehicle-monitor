@@ -161,3 +161,32 @@ data class VehicleServiceEventEntity(
     val partBrand: String?,
     val notes: String?
 )
+
+@Entity(
+    tableName = "vehicle_abnormality_events",
+    indices = [
+        Index("vehicleId"),
+        Index("sessionId"),
+        Index("startTimeUtc"),
+        Index(value = ["vehicleId", "type", "endTimeUtc"])
+    ]
+)
+data class VehicleAbnormalityEventEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val vehicleId: String?,
+    val sessionId: Long?,
+    val type: String,
+    val parameterPid: String,
+    val startTimeUtc: Long,
+    val lastSeenUtc: Long,
+    val endTimeUtc: Long?,
+    val observedMinimum: Double,
+    val observedMaximum: Double,
+    val expectedMinimum: Double?,
+    val expectedMaximum: Double?,
+    val severity: String,
+    val sampleCount: Int,
+    val ruleVersion: String,
+    val dataQuality: String,
+    val operatingContext: String
+)

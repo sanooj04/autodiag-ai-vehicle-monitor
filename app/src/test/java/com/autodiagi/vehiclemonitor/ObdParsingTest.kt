@@ -67,14 +67,20 @@ class ObdParsingTest {
     }
 
     @Test
-    fun parsesStoredDtcCountAndZeroPadding() {
-        val counted = DiagnosticParser.parse("43 02 01 33 51 55", DiagnosticMode.STORED)
+    fun parsesDtcPairsWithoutTreatingPayloadBytesAsACount() {
+        val response = DiagnosticParser.parse("43 01 33 51 55", DiagnosticMode.STORED)
             as DiagnosticScanResult.Success
-        assertEquals(listOf("P0133", "C1155"), counted.codes.map { it.code })
+        assertEquals(listOf("P0133", "C1155"), response.codes.map { it.code })
 
         val empty = DiagnosticParser.parse("43 00 00 00 00", DiagnosticMode.STORED)
             as DiagnosticScanResult.Success
         assertTrue(empty.codes.isEmpty())
+        assertTrue(DiagnosticParser.parse("43", DiagnosticMode.STORED) is DiagnosticScanResult.Failed)
+    }
+
+    @Test
+    fun negativeDiagnosticResponseIsFailureNotDtc() {
+        assertTrue(DiagnosticParser.parse("7F 03 11", DiagnosticMode.STORED) is DiagnosticScanResult.Failed)
     }
 
     @Test

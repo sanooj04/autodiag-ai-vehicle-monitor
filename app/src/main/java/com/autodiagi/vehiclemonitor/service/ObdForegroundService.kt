@@ -8,6 +8,7 @@ import android.app.Service
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.bluetooth.BluetoothManager
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
@@ -22,6 +23,7 @@ import com.autodiagi.vehiclemonitor.data.AppDatabase
 import com.autodiagi.vehiclemonitor.data.DiagnosticScanEntity
 import com.autodiagi.vehiclemonitor.data.RecordingSessionEntity
 import com.autodiagi.vehiclemonitor.data.TelemetrySampleEntity
+import com.autodiagi.vehiclemonitor.data.VehicleAbnormalityEventEntity
 import com.autodiagi.vehiclemonitor.obd.DiagnosticMode
 import com.autodiagi.vehiclemonitor.obd.DiagnosticScanResult
 import com.autodiagi.vehiclemonitor.obd.DiagnosticTroubleCode
@@ -29,6 +31,7 @@ import com.autodiagi.vehiclemonitor.obd.Elm327Engine
 import com.autodiagi.vehiclemonitor.obd.SensorDecoder
 import com.autodiagi.vehiclemonitor.obd.SensorReading
 import com.autodiagi.vehiclemonitor.obd.transport.ConnectionState
+import com.autodiagi.vehiclemonitor.obd.transport.BluetoothClassicTransport
 import com.autodiagi.vehiclemonitor.obd.transport.ObdTransport
 import com.autodiagi.vehiclemonitor.obd.transport.WifiTcpTransport
 import com.autodiagi.vehiclemonitor.ui.MainActivity
@@ -40,6 +43,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -55,7 +59,6 @@ data class TimedSensorReading(
     val rawResponse: String,
     val quality: String = "valid"
 )
-
 data class ObdServiceState(
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
     val message: String = "Connect to a verified OBD-II adapter",
@@ -64,8 +67,15 @@ data class ObdServiceState(
     val detectedVin: String? = null,
     val vehicleId: String? = null,
     val isRecording: Boolean = false,
+    val manualRecordingRequested: Boolean = false,
+    val activeSessionId: Long? = null,
     val diagnosticCodes: List<DiagnosticTroubleCode> = emptyList(),
-    val lastDiagnosticAtUtc: Long? = null
+    val lastDiagnosticAtUtc: Long? = null,
+    val lastDiagnosticHadFailure: Boolean = false,
+    val scanInProgress: Boolean = false,
+    val scanProgress: Int = 0,
+    val scanLabel: String? = null,
+    val clearInProgress: Boolean = false
 )
 
 class ObdForegroundService : Service() {
@@ -75,14 +85,21 @@ class ObdForegroundService : Service() {
     private var transport: ObdTransport? = null
     private var engine: Elm327Engine? = null
     private var monitoringJob: Job? = null
+    private var scanJob: Job? = null
 
     companion object {
         const val ACTION_CONNECT = "com.autodiagi.vehiclemonitor.action.CONNECT"
         const val ACTION_DISCONNECT = "com.autodiagi.vehiclemonitor.action.DISCONNECT"
         const val ACTION_SCAN_DIAGNOSTICS = "com.autodiagi.vehiclemonitor.action.SCAN_DIAGNOSTICS"
+        const val ACTION_QUICK_SCAN = "com.autodiagi.vehiclemonitor.action.QUICK_SCAN"
+        const val ACTION_DEEP_SCAN = "com.autodiagi.vehiclemonitor.action.DEEP_SCAN"
+        const val ACTION_CANCEL_SCAN = "com.autodiagi.vehiclemonitor.action.CANCEL_SCAN"
         const val ACTION_CLEAR_CODES = "com.autodiagi.vehiclemonitor.action.CLEAR_CODES"
+        const val ACTION_START_RECORDING = "com.autodiagi.vehiclemonitor.action.START_RECORDING"
+        const val ACTION_STOP_RECORDING = "com.autodiagi.vehiclemonitor.action.STOP_RECORDING"
         const val EXTRA_ADDRESS = "adapter_address"
         const val EXTRA_PORT = "adapter_port"
+        const val EXTRA_TRANSPORT = "transport_type"
         const val DEFAULT_ADDRESS = "192.168.0.10"
         const val DEFAULT_PORT = 35000
 
@@ -119,11 +136,44 @@ class ObdForegroundService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_SCAN_DIAGNOSTICS -> {
-                serviceScope.launch { scanAllDiagnosticModes() }
+                scanJob?.cancel()
+                scanJob = serviceScope.launch { scanDiagnostics(deep = false) }
+                return START_NOT_STICKY
+            }
+            ACTION_QUICK_SCAN -> {
+                scanJob?.cancel()
+                scanJob = serviceScope.launch { scanDiagnostics(deep = false) }
+                return START_NOT_STICKY
+            }
+            ACTION_DEEP_SCAN -> {
+                scanJob?.cancel()
+                scanJob = serviceScope.launch { scanDiagnostics(deep = true) }
+                return START_NOT_STICKY
+            }
+            ACTION_CANCEL_SCAN -> {
+                scanJob?.cancel()
                 return START_NOT_STICKY
             }
             ACTION_CLEAR_CODES -> {
                 serviceScope.launch { clearCodesAfterConfirmation() }
+                return START_NOT_STICKY
+            }
+            ACTION_START_RECORDING -> {
+                if (mutableState.value.connectionState == ConnectionState.ECU_CONNECTED) {
+                    mutableState.value = mutableState.value.copy(
+                        manualRecordingRequested = true,
+                        message = "Manual session recording requested"
+                    )
+                } else {
+                    mutableState.value = mutableState.value.copy(message = "Connect to a verified ECU before recording")
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_STOP_RECORDING -> {
+                mutableState.value = mutableState.value.copy(
+                    manualRecordingRequested = false,
+                    message = "Manual recording stop requested; saving the current session"
+                )
                 return START_NOT_STICKY
             }
         }
@@ -133,18 +183,30 @@ class ObdForegroundService : Service() {
         startForeground(NOTIFICATION_ID, createNotification("Verifying OBD adapter and ECU"))
         val address = intent?.getStringExtra(EXTRA_ADDRESS)?.trim().orEmpty().ifEmpty { DEFAULT_ADDRESS }
         val port = intent?.getIntExtra(EXTRA_PORT, DEFAULT_PORT) ?: DEFAULT_PORT
-        monitoringJob = serviceScope.launch { connectAndMonitor(address, port) }
+        val transportType = intent?.getStringExtra(EXTRA_TRANSPORT).orEmpty().ifEmpty { "wifi" }
+        monitoringJob = serviceScope.launch { connectAndMonitor(address, port, transportType) }
         return START_NOT_STICKY
     }
 
-    private suspend fun connectAndMonitor(address: String, port: Int) {
-        val activeTransport = WifiTcpTransport(this)
+    private suspend fun connectAndMonitor(address: String, port: Int, transportType: String) {
+        val activeTransport: ObdTransport = when (transportType) {
+            "bluetooth" -> {
+                val manager = getSystemService(BLUETOOTH_SERVICE) as? BluetoothManager
+                BluetoothClassicTransport(manager?.adapter)
+            }
+            "wifi" -> WifiTcpTransport(this)
+            else -> {
+                failConnection("Unsupported OBD transport type")
+                return
+            }
+        }
         val elm = Elm327Engine(activeTransport)
         transport = activeTransport
         engine = elm
         mutableState.value = ObdServiceState(
             connectionState = ConnectionState.CONNECTING,
-            message = "Connecting to Wi-Fi adapter at $address:$port"
+            message = if (transportType == "bluetooth") "Connecting to paired Bluetooth SPP adapter"
+            else "Connecting to Wi-Fi adapter at $address:$port"
         )
 
         try {
@@ -154,7 +216,8 @@ class ObdForegroundService : Service() {
             }
             mutableState.value = mutableState.value.copy(
                 connectionState = ConnectionState.CONNECTED_ADAPTER,
-                message = "TCP adapter connected; ECU authentication is still pending"
+                message = if (transportType == "bluetooth") "Bluetooth adapter connected; ECU authentication is still pending"
+                else "TCP adapter connected; ECU authentication is still pending"
             )
             mutableState.value = mutableState.value.copy(
                 connectionState = ConnectionState.INITIALIZING_ELM,
@@ -224,6 +287,8 @@ class ObdForegroundService : Service() {
         }
 
         var activeSessionId: Long? = null
+        var sessionStartedManually = false
+        var suppressAutomaticStart = false
         var tripAccumulator = TripAccumulator()
         var positiveRpmPolls = 0
         var zeroRpmPolls = 0
@@ -231,9 +296,8 @@ class ObdForegroundService : Service() {
         var voltageAlarmPolls = 0
 
         while (serviceScope.isActive && activeTransport.isConnected()) {
-            val sampleTimeUtc = System.currentTimeMillis()
-            val elapsedRealtime = SystemClock.elapsedRealtime()
-            val rawResponses = linkedMapOf<String, String>()
+            val cycleStartUtc = System.currentTimeMillis()
+            val cycleStartElapsed = SystemClock.elapsedRealtime()
             val currentReadings = linkedMapOf<String, TimedSensorReading>()
 
             pollMutex.withLock {
@@ -241,17 +305,18 @@ class ObdForegroundService : Service() {
                     if (!activeTransport.isConnected()) break
                     try {
                         val response = elm.queryPid(pid)
-                        rawResponses[pid] = response
+                        val readTimeUtc = System.currentTimeMillis()
+                        val readElapsedRealtime = SystemClock.elapsedRealtime()
                         SensorDecoder.decodeAll(pid, response).forEach { reading ->
                             currentReadings[reading.name] = TimedSensorReading(
                                 reading,
-                                sampleTimeUtc,
-                                elapsedRealtime,
+                                readTimeUtc,
+                                readElapsedRealtime,
                                 response
                             )
                         }
                         val fuelLevel = currentReadings.values.firstOrNull { it.reading.pid == "012F" }
-                        updateLowFuelAlert(database, vehicleId, fuelLevel)
+                        if (fuelLevel?.reading?.pid == pid) updateLowFuelAlert(database, vehicleId, fuelLevel)
                     } catch (exception: CancellationException) {
                         throw exception
                     } catch (exception: Exception) {
@@ -261,6 +326,10 @@ class ObdForegroundService : Service() {
             }
 
             if (!activeTransport.isConnected()) throw IllegalStateException("Adapter connection was lost")
+            val sampleTimeUtc = currentReadings.values
+                .takeIf { it.isNotEmpty() }?.map { it.timestampUtc }?.average()?.toLong() ?: cycleStartUtc
+            val elapsedRealtime = currentReadings.values
+                .takeIf { it.isNotEmpty() }?.map { it.elapsedRealtimeMillis }?.average()?.toLong() ?: cycleStartElapsed
             if (currentReadings.isNotEmpty()) {
                 val oldReadings = mutableState.value.readings
                 mutableState.value = mutableState.value.copy(
@@ -280,13 +349,21 @@ class ObdForegroundService : Service() {
             voltageAlarmPolls = if (voltageRule.shouldTrigger) voltageAlarmPolls + 1 else 0
             if (coolantAlarmPolls >= 3) {
                 updateEvidenceAlert(database, vehicleId, coolantRule, sampleTimeUtc)
+                coolant?.let {
+                    recordAbnormality(database, vehicleId, activeSessionId, coolantRule.type, "0105", it, "warning", sampleTimeUtc, rpm, speed)
+                }
             } else if (coolantRule.shouldResolve) {
                 database.vehicleAlertDao().resolveByType(vehicleId, coolantRule.type, sampleTimeUtc)
+                database.vehicleAbnormalityDao().resolveOpen(vehicleId, coolantRule.type, sampleTimeUtc)
             }
             if (voltageAlarmPolls >= 3) {
                 updateEvidenceAlert(database, vehicleId, voltageRule, sampleTimeUtc)
+                voltage?.let {
+                    recordAbnormality(database, vehicleId, activeSessionId, voltageRule.type, "0142", it, "warning", sampleTimeUtc, rpm, speed)
+                }
             } else if (voltageRule.shouldResolve) {
                 database.vehicleAlertDao().resolveByType(vehicleId, voltageRule.type, sampleTimeUtc)
+                database.vehicleAbnormalityDao().resolveOpen(vehicleId, voltageRule.type, sampleTimeUtc)
             }
             val fuelRate = currentReadings.values.firstOrNull { it.reading.pid == "015E" }?.reading?.value
             val maf = currentReadings.values.firstOrNull { it.reading.pid == "0110" }?.reading?.value
@@ -301,7 +378,7 @@ class ObdForegroundService : Service() {
                 val mafSample = currentReadings.values.firstOrNull { it.reading.pid == "0110" }
                 if (mafSample != null) {
                     val estimated = SensorReading(
-                        pid = "0110",
+                        pid = "EST-FUEL",
                         name = "Estimated Fuel Rate (petrol assumption)",
                         value = eligibleFuelRate,
                         unit = "L/h"
@@ -324,8 +401,13 @@ class ObdForegroundService : Service() {
                 zeroRpmPolls = 0
             }
 
-            if (activeSessionId == null && positiveRpmPolls >= ENGINE_START_CONFIRMATION_POLLS) {
+            if (zeroRpmPolls >= ENGINE_STOP_CONFIRMATION_POLLS) suppressAutomaticStart = false
+            val manualRecordingRequested = mutableState.value.manualRecordingRequested
+            if (activeSessionId == null &&
+                (manualRecordingRequested || (!suppressAutomaticStart && positiveRpmPolls >= ENGINE_START_CONFIRMATION_POLLS))
+            ) {
                 tripAccumulator = TripAccumulator()
+                sessionStartedManually = manualRecordingRequested
                 activeSessionId = database.recordingSessionDao().insertSession(
                     RecordingSessionEntity(
                         vehicleId = vehicleId,
@@ -339,7 +421,11 @@ class ObdForegroundService : Service() {
                         fuelCoverageSeconds = 0.0
                     )
                 )
-                mutableState.value = mutableState.value.copy(isRecording = true, message = "Engine-on session recording")
+                mutableState.value = mutableState.value.copy(
+                    isRecording = true,
+                    activeSessionId = activeSessionId,
+                    message = if (sessionStartedManually) "Manual session recording" else "Engine-on session recording"
+                )
             }
 
             val sessionId = activeSessionId
@@ -347,7 +433,7 @@ class ObdForegroundService : Service() {
                 tripAccumulator.add(
                     elapsedRealtime,
                     speedKmh = speed?.toDouble(),
-                    fuelRateLph = eligibleFuelRate?.toDouble()
+                    fuelRateLph = fuelRate?.toDouble()
                 )
                 val samples = currentReadings.values.map { timed ->
                     TelemetrySampleEntity(
@@ -381,14 +467,25 @@ class ObdForegroundService : Service() {
                         )
                     }
                 }
-                if (zeroRpmPolls >= ENGINE_STOP_CONFIRMATION_POLLS) {
+                val manualStopRequested = sessionStartedManually && !mutableState.value.manualRecordingRequested
+                val automaticStopConfirmed = !sessionStartedManually && zeroRpmPolls >= ENGINE_STOP_CONFIRMATION_POLLS
+                if (manualStopRequested || automaticStopConfirmed) {
+                    if (manualStopRequested && positiveRpmPolls >= ENGINE_START_CONFIRMATION_POLLS) {
+                        suppressAutomaticStart = true
+                    }
                     database.recordingSessionDao().getSession(sessionId)?.let {
                         database.recordingSessionDao().updateSession(
                             it.copy(endTimeUtc = sampleTimeUtc, status = "completed")
                         )
                     }
                     activeSessionId = null
-                    mutableState.value = mutableState.value.copy(isRecording = false, message = "Engine-off confirmed; session saved")
+                    sessionStartedManually = false
+                    mutableState.value = mutableState.value.copy(
+                        isRecording = false,
+                        activeSessionId = null,
+                        manualRecordingRequested = false,
+                        message = if (manualStopRequested) "Manual session saved" else "Engine-off confirmed; session saved"
+                    )
                 }
             }
 
@@ -406,22 +503,32 @@ class ObdForegroundService : Service() {
             mutableState.value = mutableState.value.copy(
                 connectionState = ConnectionState.DISCONNECTED,
                 isRecording = false,
+                manualRecordingRequested = false,
+                activeSessionId = null,
                 message = "OBD connection ended; active session retained as interrupted"
             )
         }
     }
 
-    private suspend fun scanAllDiagnosticModes() {
+    private suspend fun scanDiagnostics(deep: Boolean) {
         val elm = engine ?: return
         if (mutableState.value.connectionState != ConnectionState.ECU_CONNECTED) {
             mutableState.value = mutableState.value.copy(message = "A live verified ECU connection is required to scan")
             return
         }
-        pollMutex.withLock {
+        mutableState.value = mutableState.value.copy(
+            scanInProgress = true,
+            scanProgress = 0,
+            scanLabel = if (deep) "Deep scan" else "Quick scan"
+        )
+        try {
+            pollMutex.withLock {
             val database = AppDatabase.getDatabase(applicationContext)
             val results = mutableListOf<DiagnosticTroubleCode>()
             var failure: String? = null
-            DiagnosticMode.entries.forEach { mode ->
+            val modes = DiagnosticMode.entries
+            modes.forEachIndexed { index, mode ->
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 val result = elm.scanTroubleCodes(mode)
                 saveDiagnosticScan(database, mode, result)
                 when (result) {
@@ -431,84 +538,205 @@ class ObdForegroundService : Service() {
                     }
                     is DiagnosticScanResult.Failed -> failure = result.reason
                 }
+                mutableState.value = mutableState.value.copy(scanProgress = ((index + 1) * 70) / modes.size)
             }
+            if (deep) {
+                scanDeepEvidence(database, elm)?.let { failure = it }
+            }
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             mutableState.value = mutableState.value.copy(
                 diagnosticCodes = results.distinctBy { Triple(it.code, it.mode, it.ecu) },
                 lastDiagnosticAtUtc = System.currentTimeMillis(),
+                lastDiagnosticHadFailure = failure != null,
                 message = failure?.let { "Some diagnostic scans failed: $it" }
-                    ?: "Diagnostic scan complete; modes are shown separately"
+                    ?: if (deep) "Deep scan complete; only implemented standard-service coverage is reported"
+                    else "Quick scan complete; stored, pending and permanent DTC services were queried"
+            )
+            }
+        } catch (_: CancellationException) {
+            mutableState.value = mutableState.value.copy(
+                message = "Scan cancelled; completed service results remain saved"
+            )
+        } finally {
+            mutableState.value = mutableState.value.copy(
+                scanInProgress = false,
+                scanProgress = 0,
+                scanLabel = null
             )
         }
+    }
+
+    private suspend fun scanDeepEvidence(
+        database: AppDatabase,
+        elm: Elm327Engine
+    ): String? {
+        var completed = 0
+        var failure: String? = null
+        if (elm.supports("0101")) {
+            val response = try {
+                elm.queryPid("0101")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (exception: Exception) {
+                failure = exception.message ?: "Readiness query failed"
+                ""
+            }
+            val valid = SensorDecoder.decode("0101", response) != null
+            saveEvidenceScan(database, "READINESS_0101", valid, response, if (valid) "Readiness response captured" else "Readiness response unavailable or malformed")
+        } else {
+            saveEvidenceScan(database, "READINESS_0101", false, "", "PID 0101 not reported as supported")
+            failure = "PID 0101 readiness data is unsupported"
+        }
+        completed++
+        mutableState.value = mutableState.value.copy(scanProgress = 70 + completed * 10)
+
+        val freezeResponse = try {
+            elm.queryStandardReadOnlyCommand("0200")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (exception: Exception) {
+            failure = failure ?: (exception.message ?: "Freeze-frame query failed")
+            ""
+        }
+        val freezeValid = com.autodiagi.vehiclemonitor.obd.ObdResponseParser
+            .payload(freezeResponse, service = 0x42, pid = 0x00) != null
+        saveEvidenceScan(
+            database,
+            "FREEZE_FRAME_SUPPORT_0200",
+            freezeValid,
+            freezeResponse,
+            if (freezeValid) "Freeze-frame support response captured; individual frame decoding is not implemented"
+            else "Freeze-frame support response unavailable or malformed"
+        )
+        completed++
+        mutableState.value = mutableState.value.copy(scanProgress = 70 + completed * 10)
+
+        val vin = try {
+            elm.readVin()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (exception: Exception) {
+            failure = failure ?: (exception.message ?: "Vehicle information query failed")
+            null
+        }
+        saveEvidenceScan(
+            database,
+            "VEHICLE_INFO_0902",
+            vin != null,
+            vin.orEmpty(),
+            if (vin != null) "Validated ECU VIN returned" else "VIN unavailable or unsupported; no vehicle identity inferred"
+        )
+        mutableState.value = mutableState.value.copy(scanProgress = 100)
+        return failure
+    }
+
+    private suspend fun saveEvidenceScan(
+        database: AppDatabase,
+        mode: String,
+        successful: Boolean,
+        rawResponse: String,
+        summary: String
+    ) {
+        database.diagnosticScanDao().insertScan(
+            DiagnosticScanEntity(
+                vehicleId = mutableState.value.vehicleId,
+                scannedAtUtc = System.currentTimeMillis(),
+                mode = mode,
+                successful = successful,
+                resultSummary = summary,
+                rawResponse = rawResponse
+            )
+        )
     }
 
     private suspend fun clearCodesAfterConfirmation() {
         val elm = engine ?: return
         val current = mutableState.value
+        if (current.clearInProgress) return
         if (current.connectionState != ConnectionState.ECU_CONNECTED) {
             mutableState.value = current.copy(message = "A verified, live ECU connection is required")
             return
         }
-        val nowElapsed = SystemClock.elapsedRealtime()
-        val rpmSample = current.readings.values.firstOrNull { it.reading.pid == "010C" }
-        val speedSample = current.readings.values.firstOrNull { it.reading.pid == "010D" }
-        val fresh = rpmSample != null && speedSample != null &&
-            nowElapsed - rpmSample.elapsedRealtimeMillis in 0..MAX_SAFE_SAMPLE_AGE_MILLIS &&
-            nowElapsed - speedSample.elapsedRealtimeMillis in 0..MAX_SAFE_SAMPLE_AGE_MILLIS
-
-        pollMutex.withLock {
-            val database = AppDatabase.getDatabase(applicationContext)
-            val preClear = elm.scanTroubleCodes(DiagnosticMode.STORED)
-            saveDiagnosticScan(database, DiagnosticMode.STORED, preClear)
-            if (preClear !is DiagnosticScanResult.Success) {
-                mutableState.value = mutableState.value.copy(message = "Clear refused: a successful pre-clear scan could not be preserved")
-                return
-            }
-
-            when (elm.clearDiagnosticTroubleCodes(
-                rpm = rpmSample?.reading?.value,
-                speedKmh = speedSample?.reading?.value,
-                measurementsFresh = fresh,
-                userConfirmed = true
-            )) {
-                com.autodiagi.vehiclemonitor.obd.DtcClearResult.Rejected -> {
-                    mutableState.value = mutableState.value.copy(message = "Clear refused: fresh zero RPM and speed are required")
+        mutableState.value = current.copy(clearInProgress = true)
+        try {
+            pollMutex.withLock {
+                val database = AppDatabase.getDatabase(applicationContext)
+                val preClearResults = DiagnosticMode.entries.associateWith { mode ->
+                    elm.scanTroubleCodes(mode).also { result -> saveDiagnosticScan(database, mode, result) }
                 }
-                com.autodiagi.vehiclemonitor.obd.DtcClearResult.Unknown -> {
-                    mutableState.value = mutableState.value.copy(message = "Clear acknowledgement was not verified; no retry was sent")
+                val requiredPreClear = listOf(DiagnosticMode.STORED, DiagnosticMode.PENDING)
+                if (requiredPreClear.any { preClearResults[it] !is DiagnosticScanResult.Success }) {
+                    mutableState.value = mutableState.value.copy(message = "Clear refused: stored/pending pre-clear evidence could not be preserved")
+                    return@withLock
                 }
-                com.autodiagi.vehiclemonitor.obd.DtcClearResult.Acknowledged -> {
-                    val postClearCodes = mutableListOf<DiagnosticTroubleCode>()
-                    var scansSucceeded = true
-                    DiagnosticMode.entries.forEach { mode ->
-                        val result = elm.scanTroubleCodes(mode)
-                        saveDiagnosticScan(database, mode, result)
-                        when (result) {
-                            is DiagnosticScanResult.Success -> {
-                                postClearCodes += result.codes
-                                syncDtcAlerts(database, mode, result.codes)
+                val eligibleCodes = requiredPreClear.flatMap { mode ->
+                    (preClearResults[mode] as? DiagnosticScanResult.Success)?.codes.orEmpty()
+                }
+                if (eligibleCodes.isEmpty()) {
+                    mutableState.value = mutableState.value.copy(message = "No stored or pending DTCs were confirmed; Mode 04 was not sent")
+                    return@withLock
+                }
+
+                val latest = mutableState.value
+                val nowElapsed = SystemClock.elapsedRealtime()
+                val rpmSample = latest.readings.values.firstOrNull { it.reading.pid == "010C" }
+                val speedSample = latest.readings.values.firstOrNull { it.reading.pid == "010D" }
+                val fresh = rpmSample != null && speedSample != null &&
+                    rpmSample.quality == "valid" && speedSample.quality == "valid" &&
+                    nowElapsed - rpmSample.elapsedRealtimeMillis in 0..MAX_SAFE_SAMPLE_AGE_MILLIS &&
+                    nowElapsed - speedSample.elapsedRealtimeMillis in 0..MAX_SAFE_SAMPLE_AGE_MILLIS
+
+                when (elm.clearDiagnosticTroubleCodes(
+                    rpm = rpmSample?.reading?.value,
+                    speedKmh = speedSample?.reading?.value,
+                    measurementsFresh = fresh,
+                    userConfirmed = true
+                )) {
+                    com.autodiagi.vehiclemonitor.obd.DtcClearResult.Rejected -> {
+                        mutableState.value = mutableState.value.copy(message = "Clear refused: fresh zero RPM and speed are required")
+                    }
+                    com.autodiagi.vehiclemonitor.obd.DtcClearResult.Unknown -> {
+                        mutableState.value = mutableState.value.copy(message = "Clear acknowledgement was not verified; no retry was sent")
+                    }
+                    com.autodiagi.vehiclemonitor.obd.DtcClearResult.Acknowledged -> {
+                        val postClearCodes = mutableListOf<DiagnosticTroubleCode>()
+                        var scansSucceeded = true
+                        DiagnosticMode.entries.forEach { mode ->
+                            val result = elm.scanTroubleCodes(mode)
+                            saveDiagnosticScan(database, mode, result)
+                            when (result) {
+                                is DiagnosticScanResult.Success -> {
+                                    postClearCodes += result.codes
+                                    syncDtcAlerts(database, mode, result.codes)
+                                }
+                                is DiagnosticScanResult.Failed -> scansSucceeded = false
                             }
-                            is DiagnosticScanResult.Failed -> scansSucceeded = false
                         }
+                        if (elm.supports("0101")) {
+                            try {
+                                elm.queryPid("0101")
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                scansSucceeded = false
+                            }
+                        }
+                        mutableState.value = mutableState.value.copy(
+                            diagnosticCodes = postClearCodes,
+                            lastDiagnosticAtUtc = System.currentTimeMillis(),
+                            lastDiagnosticHadFailure = !scansSucceeded,
+                            message = when {
+                                !scansSucceeded -> "Mode 04 was acknowledged, but the follow-up scan was incomplete"
+                                postClearCodes.any { it.mode == DiagnosticMode.PERMANENT } -> "Mode 04 acknowledged; permanent DTCs remain until the ECU's criteria are met"
+                                postClearCodes.isNotEmpty() -> "Mode 04 acknowledged; DTCs remain or returned in the follow-up scan"
+                                else -> "Mode 04 acknowledged; follow-up scans report no remaining DTCs"
+                            }
+                        )
                     }
-                    if (elm.supports("0101")) {
-                        try {
-                            elm.queryPid("0101")
-                        } catch (_: Exception) {
-                            scansSucceeded = false
-                        }
-                    }
-                    mutableState.value = mutableState.value.copy(
-                        diagnosticCodes = postClearCodes,
-                        lastDiagnosticAtUtc = System.currentTimeMillis(),
-                        message = when {
-                            !scansSucceeded -> "Mode 04 was acknowledged, but the follow-up scan was incomplete"
-                            postClearCodes.any { it.mode == DiagnosticMode.PERMANENT } -> "Mode 04 acknowledged; permanent DTCs remain until the ECU's criteria are met"
-                            postClearCodes.isNotEmpty() -> "Mode 04 acknowledged; DTCs remain or returned in the follow-up scan"
-                            else -> "Mode 04 acknowledged; follow-up scans report no remaining DTCs"
-                        }
-                    )
                 }
             }
+        } finally {
+                mutableState.value = mutableState.value.copy(clearInProgress = false)
         }
     }
 
@@ -608,6 +836,62 @@ class ObdForegroundService : Service() {
         postAlertNotification(id, title, rule.detail)
     }
 
+    private suspend fun recordAbnormality(
+        database: AppDatabase,
+        vehicleId: String?,
+        sessionId: Long?,
+        type: String,
+        pid: String,
+        value: Float,
+        severity: String,
+        timestampUtc: Long,
+        rpm: Float?,
+        speedKmh: Float?
+    ) {
+        if (!value.isFinite()) return
+        val dao = database.vehicleAbnormalityDao()
+        val active = dao.findOpen(vehicleId, type, sessionId)
+        if (active == null) {
+            dao.insert(
+                VehicleAbnormalityEventEntity(
+                    vehicleId = vehicleId,
+                    sessionId = sessionId,
+                    type = type,
+                    parameterPid = pid,
+                    startTimeUtc = timestampUtc,
+                    lastSeenUtc = timestampUtc,
+                    endTimeUtc = null,
+                    observedMinimum = value.toDouble(),
+                    observedMaximum = value.toDouble(),
+                    expectedMinimum = when (type) {
+                        "coolant_over_temperature" -> -40.0
+                        "low_running_voltage" -> 12.0
+                        else -> null
+                    },
+                    expectedMaximum = when (type) {
+                        "coolant_over_temperature" -> 105.0
+                        "low_running_voltage" -> 18.0
+                        else -> null
+                    },
+                    severity = severity,
+                    sampleCount = 1,
+                    ruleVersion = "local-evidence-v1",
+                    dataQuality = "fresh_ecu",
+                    operatingContext = "rpm=${rpm?.toInt() ?: "unavailable"};speed_kmh=${speedKmh?.toInt() ?: "unavailable"}"
+                )
+            )
+        } else {
+            dao.update(
+                active.copy(
+                    lastSeenUtc = timestampUtc,
+                    observedMinimum = minOf(active.observedMinimum, value.toDouble()),
+                    observedMaximum = maxOf(active.observedMaximum, value.toDouble()),
+                    sampleCount = active.sampleCount + 1
+                )
+            )
+        }
+    }
+
     private suspend fun syncDtcAlerts(
         database: AppDatabase,
         mode: DiagnosticMode,
@@ -666,6 +950,8 @@ class ObdForegroundService : Service() {
         mutableState.value = mutableState.value.copy(
             connectionState = ConnectionState.DISCONNECTED,
             isRecording = false,
+            manualRecordingRequested = false,
+            activeSessionId = null,
             message = "Disconnected by user"
         )
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -676,6 +962,8 @@ class ObdForegroundService : Service() {
         mutableState.value = mutableState.value.copy(
             connectionState = ConnectionState.CONNECTION_FAILED,
             isRecording = false,
+            manualRecordingRequested = false,
+            activeSessionId = null,
             message = message
         )
         stopSelf()

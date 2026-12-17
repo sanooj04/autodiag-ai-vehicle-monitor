@@ -2,7 +2,7 @@
 
 **Know your car. Before it breaks.**
 
-AutoDiag AI is a local-first Android app for reading supported OBD-II data, recording ECU-backed sessions, reviewing diagnostic trouble codes, and managing vehicle-specific service intervals. This checkout targets **v0.9.1-alpha**; it is not a validated production release.
+AutoDiag AI is a local-first Android app for reading supported OBD-II data, recording ECU-backed sessions, reviewing diagnostic trouble codes, and managing vehicle-specific service intervals. This checkout targets **v0.9.2-alpha**; it is not a validated production release.
 
 ## What is available
 

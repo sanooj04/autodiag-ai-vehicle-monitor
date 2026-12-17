@@ -1,6 +1,12 @@
 package com.autodiagi.vehiclemonitor.ui.screens
 
+import com.autodiagi.vehiclemonitor.ui.*
+
+import android.Manifest
+import android.os.Build
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,6 +23,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,6 +35,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import android.content.pm.PackageManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -40,6 +49,7 @@ fun DiagnosticsScreen() {
     val state by ObdForegroundService.state.collectAsState()
     var ipAddress by remember { mutableStateOf(ObdForegroundService.DEFAULT_ADDRESS) }
     var port by remember { mutableStateOf(ObdForegroundService.DEFAULT_PORT.toString()) }
+    var bluetoothAddress by remember { mutableStateOf("") }
     var showClearConfirmation by remember { mutableStateOf(false) }
     var inputError by remember { mutableStateOf<String?>(null) }
     val connected = state.connectionState == ConnectionState.ECU_CONNECTED
@@ -49,21 +59,63 @@ fun DiagnosticsScreen() {
         ConnectionState.INITIALIZING_ELM,
         ConnectionState.DETECTING_PROTOCOL
     )
+    val bluetoothPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        inputError = if (granted) "Bluetooth permission granted; tap Connect paired Bluetooth adapter again"
+        else "Bluetooth connect permission is required for a paired adapter"
+    }
+    val connectBluetooth: () -> Unit = {
+        val permissionMissing = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+        if (permissionMissing) {
+            bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+        } else if (!bluetoothAddress.matches(Regex("(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}"))) {
+            inputError = "Enter a paired adapter MAC address (for example 00:11:22:33:44:55)"
+        } else {
+            val intent = Intent(context, ObdForegroundService::class.java)
+                .setAction(ObdForegroundService.ACTION_CONNECT)
+                .putExtra(ObdForegroundService.EXTRA_ADDRESS, bluetoothAddress.trim())
+                .putExtra(ObdForegroundService.EXTRA_TRANSPORT, "bluetooth")
+            context.startForegroundService(intent)
+        }
+    }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(Color(0xFF0C1822)).padding(16.dp),
+        modifier = Modifier.fillMaxSize().background(Night).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
             Text("Diagnostics & Connection", color = Color(0xFFF1F6FA), fontSize = 23.sp, fontWeight = FontWeight.Bold)
             Text(
-                "TCP adapter connection is not verified until an adapter handshake, ECU support response, and fresh PID data are received.",
-                color = Color(0xFF90A6B6),
+                "Adapter connection is not live until the adapter handshake, ECU support response, and fresh PID data are verified.",
+                color = MutedText,
                 modifier = Modifier.padding(top = 6.dp)
             )
         }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF142530))) {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Paired Bluetooth SPP adapter", color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold)
+                    OutlinedTextField(
+                        value = bluetoothAddress,
+                        onValueChange = { bluetoothAddress = it; inputError = null },
+                        label = { Text("Paired adapter MAC address") },
+                        enabled = !connecting,
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    Button(
+                        enabled = !connected && !connecting,
+                        onClick = connectBluetooth,
+                        colors = ButtonDefaults.buttonColors(containerColor = Electric, contentColor = Night)
+                    ) { Text("Connect paired Bluetooth adapter") }
+                    Text("Pair the adapter in Android settings first. Live status still requires ECU verification.", color = MutedText, fontSize = 12.sp)
+                }
+            }
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Wi-Fi TCP adapter", color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold)
                     OutlinedTextField(
@@ -83,7 +135,7 @@ fun DiagnosticsScreen() {
                         singleLine = true
                     )
                     inputError?.let { Text(it, color = Color(0xFFE6B459)) }
-                    Text("Default: ${ObdForegroundService.DEFAULT_ADDRESS}:${ObdForegroundService.DEFAULT_PORT} • TCP only", color = Color(0xFF90A6B6), fontSize = 12.sp)
+                    Text("Default: ${ObdForegroundService.DEFAULT_ADDRESS}:${ObdForegroundService.DEFAULT_PORT} • TCP only", color = MutedText, fontSize = 12.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             enabled = !connected && !connecting,
@@ -99,7 +151,7 @@ fun DiagnosticsScreen() {
                                     context.startForegroundService(intent)
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF42E3B3), contentColor = Color(0xFF0C1822))
+                            colors = ButtonDefaults.buttonColors(containerColor = Electric, contentColor = Night)
                         ) {
                             Text(if (connecting) "Connecting…" else "Connect")
                         }
@@ -117,7 +169,7 @@ fun DiagnosticsScreen() {
             }
         }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF142530))) {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = when (state.connectionState) {
@@ -126,30 +178,64 @@ fun DiagnosticsScreen() {
                             ConnectionState.CONNECTION_FAILED -> "Connection failed"
                             else -> state.connectionState.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
                         },
-                        color = if (connected) Color(0xFF42E3B3) else Color(0xFFE6B459),
+                        color = if (connected) Electric else Color(0xFFE6B459),
                         fontWeight = FontWeight.Bold
                     )
-                    Text(state.message, color = Color(0xFF90A6B6))
-                    Text("Supported Mode 01 PIDs: ${state.supportedPidCount}", color = Color(0xFF90A6B6))
-                    Text("ECU VIN: ${state.detectedVin ?: "Unavailable"}", color = Color(0xFF90A6B6))
+                    Text(state.message, color = MutedText)
+                    Text("Supported Mode 01 PIDs: ${state.supportedPidCount}", color = MutedText)
+                    Text("ECU VIN: ${state.detectedVin ?: "Unavailable"}", color = MutedText)
                 }
             }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
-                    enabled = connected,
+                    enabled = connected && !state.scanInProgress && !state.clearInProgress,
                     onClick = {
                         context.startService(
                             Intent(context, ObdForegroundService::class.java)
-                                .setAction(ObdForegroundService.ACTION_SCAN_DIAGNOSTICS)
+                                .setAction(ObdForegroundService.ACTION_QUICK_SCAN)
                         )
                     }
-                ) { Text("Scan DTCs") }
+                ) { Text("Quick scan") }
                 OutlinedButton(
-                    enabled = connected && state.diagnosticCodes.isNotEmpty(),
+                    enabled = connected && !state.scanInProgress && !state.clearInProgress,
+                    onClick = {
+                        context.startService(
+                            Intent(context, ObdForegroundService::class.java)
+                                .setAction(ObdForegroundService.ACTION_DEEP_SCAN)
+                        )
+                    }
+                ) { Text("Deep scan") }
+                OutlinedButton(
+                    enabled = connected && state.diagnosticCodes.any {
+                        it.mode == com.autodiagi.vehiclemonitor.obd.DiagnosticMode.STORED ||
+                            it.mode == com.autodiagi.vehiclemonitor.obd.DiagnosticMode.PENDING
+                    } &&
+                        !state.scanInProgress && !state.clearInProgress,
                     onClick = { showClearConfirmation = true }
                 ) { Text("Clear codes…") }
+            }
+        }
+        if (state.scanInProgress) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "${state.scanLabel ?: "Scan"} • ${state.scanProgress}%",
+                        color = Color(0xFFF1F6FA),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    LinearProgressIndicator(
+                        progress = { state.scanProgress / 100f },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(onClick = {
+                        context.startService(
+                            Intent(context, ObdForegroundService::class.java)
+                                .setAction(ObdForegroundService.ACTION_CANCEL_SCAN)
+                        )
+                    }) { Text("Cancel scan") }
+                }
             }
         }
         if (state.diagnosticCodes.isNotEmpty()) {
@@ -157,18 +243,38 @@ fun DiagnosticsScreen() {
                 Text("ECU-reported codes", color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold, fontSize = 18.sp)
             }
             items(state.diagnosticCodes, key = { "${it.mode}-${it.ecu}-${it.code}" }) { dtc ->
-                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF142530))) {
+                Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
                     Row(
                         Modifier.fillMaxWidth().padding(14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(dtc.code, color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold)
-                        Text("${dtc.mode.label} • ${dtc.ecu ?: "ECU not identified"}", color = Color(0xFF90A6B6))
+                        Text(
+                            "${dtcCategory(dtc.code)} • ${dtc.mode.label} • ${dtc.ecu ?: "ECU not identified"}",
+                            color = MutedText
+                        )
                     }
                 }
             }
+            item {
+                Text(
+                    "No verified code-description database is bundled; unknown definitions and repair causes are not inferred.",
+                    color = MutedText,
+                    fontSize = 12.sp
+                )
+            }
         } else if (state.lastDiagnosticAtUtc != null) {
-            item { Text("The last completed scan reported no DTCs in the scanned modes.", color = Color(0xFF90A6B6)) }
+            item {
+                Text(
+                    if (state.lastDiagnosticHadFailure) {
+                        "The last scan was incomplete or unsuccessful. Empty results from failed services are not treated as no faults."
+                    } else {
+                        "The last completed scan reported no DTCs in the scanned modes."
+                    },
+                    color = if (state.lastDiagnosticHadFailure) Color(0xFFF5C451) else MutedText
+                )
+            }
+
         }
     }
 
@@ -193,4 +299,12 @@ fun DiagnosticsScreen() {
             dismissButton = { TextButton(onClick = { showClearConfirmation = false }) { Text("Cancel") } }
         )
     }
+}
+
+private fun dtcCategory(code: String): String = when (code.firstOrNull()) {
+    'P' -> "Powertrain"
+    'C' -> "Chassis"
+    'B' -> "Body"
+    'U' -> "Network"
+    else -> "Unknown category"
 }

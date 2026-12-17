@@ -1,0 +1,93 @@
+package com.autodiagi.vehiclemonitor
+
+import com.autodiagi.vehiclemonitor.analysis.SessionPerformanceCalculator
+import com.autodiagi.vehiclemonitor.data.TelemetrySampleEntity
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class SessionPerformanceCalculatorTest {
+    @Test
+    fun computesOnlyContiguousMeasuredSpeedCrossings() {
+        val samples = listOf(
+            speedSample(0, 0.0), speedSample(1_000, 30.0), speedSample(2_000, 60.0),
+            speedSample(3_000, 90.0), speedSample(4_000, 120.0)
+        )
+        val result = SessionPerformanceCalculator.calculate(samples)
+        assertEquals(2.0, result.zeroTo60Seconds!!, 0.001)
+        assertEquals(3.333, result.zeroTo100Seconds!!, 0.01)
+        assertEquals(1.333, result.fortyToEightySeconds!!, 0.01)
+        assertEquals(1.333, result.eightyToOneHundredTwentySeconds!!, 0.01)
+    }
+
+    @Test
+    fun missingGapOrNonzeroStartDoesNotCreateAccelerationBenchmark() {
+        val gap = listOf(speedSample(0, 0.0), speedSample(6_000, 80.0))
+        assertNull(SessionPerformanceCalculator.calculate(gap).zeroTo60Seconds)
+
+        val nonzero = listOf(speedSample(0, 20.0), speedSample(1_000, 70.0))
+        assertNull(SessionPerformanceCalculator.calculate(nonzero).zeroTo60Seconds)
+    }
+
+    @Test
+    fun interpolatesBothThresholdsInsideOneContiguousSampleInterval() {
+        val result = SessionPerformanceCalculator.calculate(
+            listOf(speedSample(0, 0.0), speedSample(2_000, 100.0))
+        )
+
+        assertEquals(1.2, result.zeroTo60Seconds!!, 0.001)
+        assertEquals(0.8, result.fortyToEightySeconds!!, 0.001)
+    }
+
+    @Test
+    fun computesSessionSummariesAndIdleFuelOnlyForMatchedContiguousSamples() {
+        val samples = listOf(
+            sample(0, "010C", 800.0), sample(0, "010D", 0.0), sample(0, "015E", 1.2),
+            sample(0, "0105", 88.0), sample(0, "0142", 13.8),
+            sample(1_000, "010C", 900.0), sample(1_000, "010D", 0.0), sample(1_000, "015E", 1.2),
+            sample(1_000, "0105", 92.0), sample(1_000, "0142", 14.0),
+            sample(7_000, "010C", 1_000.0), sample(7_000, "010D", 0.0), sample(7_000, "015E", 2.0)
+        )
+
+        val result = SessionPerformanceCalculator.calculate(samples)
+
+        assertEquals(850.0, result.averageRpm!!, 0.001)
+        assertEquals(0.0, result.averageSpeedKmh!!, 0.001)
+        assertEquals(88.0, result.minimumCoolantC!!, 0.001)
+        assertEquals(92.0, result.maximumCoolantC!!, 0.001)
+        assertEquals(13.8, result.minimumVoltageV!!, 0.001)
+        assertEquals(14.0, result.maximumVoltageV!!, 0.001)
+        assertEquals(1.0, result.idleDurationSeconds!!, 0.001)
+        assertEquals(1.2 / 3600.0, result.idleFuelLiters!!, 0.000001)
+    }
+
+    private fun speedSample(elapsed: Long, speed: Double) = TelemetrySampleEntity(
+        sessionId = 1,
+        vehicleId = "vehicle",
+        timestampUtc = elapsed,
+        elapsedRealtimeMillis = elapsed,
+        pid = "010D",
+        name = "Vehicle Speed",
+        value = speed,
+        unit = "km/h",
+        rawResponse = "ECU data",
+        quality = "valid",
+        source = "ecu",
+        ecuId = null
+    )
+
+    private fun sample(elapsed: Long, pid: String, value: Double) = TelemetrySampleEntity(
+        sessionId = 1,
+        vehicleId = "vehicle",
+        timestampUtc = elapsed,
+        elapsedRealtimeMillis = elapsed,
+        pid = pid,
+        name = pid,
+        value = value,
+        unit = "",
+        rawResponse = "ECU data",
+        quality = "valid",
+        source = "ecu",
+        ecuId = null
+    )
+}

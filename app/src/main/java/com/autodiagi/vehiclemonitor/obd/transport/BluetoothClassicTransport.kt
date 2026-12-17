@@ -7,6 +7,7 @@ import android.bluetooth.BluetoothSocket
 import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,6 +35,7 @@ class BluetoothClassicTransport(private val bluetoothAdapter: BluetoothAdapter?)
     @SuppressLint("MissingPermission")
     override suspend fun connect(address: String, port: Int): Boolean = withContext(Dispatchers.IO) {
         _connectionState.value = ConnectionState.CONNECTING
+        var pendingSocket: BluetoothSocket? = null
         try {
             if (bluetoothAdapter == null || !bluetoothAdapter.isEnabled) {
                 _connectionState.value = ConnectionState.CONNECTION_FAILED
@@ -41,15 +43,22 @@ class BluetoothClassicTransport(private val bluetoothAdapter: BluetoothAdapter?)
             }
             val device: BluetoothDevice = bluetoothAdapter.getRemoteDevice(address)
             val tmpSocket = device.createRfcommSocketToServiceRecord(SPP_UUID)
+            pendingSocket = tmpSocket
             bluetoothAdapter.cancelDiscovery()
             tmpSocket.connect()
             socket = tmpSocket
             inputStream = tmpSocket.inputStream
             outputStream = tmpSocket.outputStream
+            pendingSocket = null
             connected.set(true)
             _connectionState.value = ConnectionState.CONNECTED_ADAPTER
             true
+        } catch (cancelled: CancellationException) {
+            runCatching { pendingSocket?.close() }
+            _connectionState.value = ConnectionState.CONNECTION_FAILED
+            throw cancelled
         } catch (e: Exception) {
+            runCatching { pendingSocket?.close() }
             Log.e(TAG, "Bluetooth connection failed", e)
             _connectionState.value = ConnectionState.CONNECTION_FAILED
             false

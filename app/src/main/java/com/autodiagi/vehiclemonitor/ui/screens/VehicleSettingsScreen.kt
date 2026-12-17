@@ -1,5 +1,7 @@
 package com.autodiagi.vehiclemonitor.ui.screens
 
+import com.autodiagi.vehiclemonitor.ui.*
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -84,14 +86,14 @@ fun VehicleSettingsScreen() {
     val currentOdometerKm = liveOdometer ?: selected?.odometerKm?.takeIf { it > 0f }?.toDouble()
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(Color(0xFF0C1822)).padding(16.dp),
+        modifier = Modifier.fillMaxSize().background(Night).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
             Text("Garage", color = Color(0xFFF1F6FA), fontSize = 24.sp, fontWeight = FontWeight.Bold)
             Text(
                 "Vehicles are created from your entries or a validated ECU VIN. No demo vehicles are stored.",
-                color = Color(0xFF90A6B6),
+                color = MutedText,
                 modifier = Modifier.padding(top = 6.dp)
             )
         }
@@ -105,7 +107,7 @@ fun VehicleSettingsScreen() {
                     showEditor = true
                     operationError = null
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF42E3B3), contentColor = Color(0xFF0C1822))
+                colors = ButtonDefaults.buttonColors(containerColor = Electric, contentColor = Night)
             ) {
                 Text("Add vehicle")
             }
@@ -120,7 +122,7 @@ fun VehicleSettingsScreen() {
         }
         items(profiles, key = { it.id }) { profile ->
             Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF142530)),
+                colors = CardDefaults.cardColors(containerColor = Panel),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -137,20 +139,20 @@ fun VehicleSettingsScreen() {
                             profile.engineSize.takeIf(String::isNotBlank),
                             profile.fuelType?.takeIf(String::isNotBlank)
                         ).joinToString(" • ").ifEmpty { "Details not provided" },
-                        color = Color(0xFF90A6B6)
+                        color = MutedText
                     )
                     Text(
                         "Manual odometer: ${profile.odometerKm.takeIf { it > 0f }?.let { "$it km" } ?: "Unknown"}",
-                        color = Color(0xFF90A6B6)
+                        color = MutedText
                     )
                     Text(
                         "VIN: ${profile.vin ?: "Unavailable"} • Tank capacity: ${profile.fuelTankCapacityLiters?.let { "$it L (entered)" } ?: "Not configured"}",
-                        color = Color(0xFF90A6B6),
+                        color = MutedText,
                         fontSize = 12.sp
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (selected?.id == profile.id) {
-                            Text("Selected", color = Color(0xFF42E3B3), modifier = Modifier.padding(vertical = 10.dp))
+                            Text("Selected", color = Electric, modifier = Modifier.padding(vertical = 10.dp))
                         } else {
                             OutlinedButton(onClick = {
                                 scope.launch {
@@ -170,11 +172,11 @@ fun VehicleSettingsScreen() {
             }
         }
                 item {
-                    Divider(color = Color(0xFF293C49))
+                    Divider(color = Edge)
                     Text("Service & maintenance", color = Color(0xFFF1F6FA), fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     Text(
                         "Reminders are calculated only from service history and intervals you enter. No default lifespan or remaining-use estimate is assumed.",
-                        color = Color(0xFF90A6B6),
+                        color = MutedText,
                         modifier = Modifier.padding(top = 4.dp)
                     )
                 }
@@ -185,14 +187,14 @@ fun VehicleSettingsScreen() {
                             editingSchedule = null
                             showScheduleEditor = true
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF42E3B3), contentColor = Color(0xFF0C1822))
+                        colors = ButtonDefaults.buttonColors(containerColor = Electric, contentColor = Night)
                     ) { Text("Add service reminder") }
                 }
                 if (selected == null) {
                     item { Text("Select a vehicle before adding service records.", color = Color(0xFFE6B459)) }
                 }
                 if (selected != null && schedules.isEmpty()) {
-                    item { Text("No service intervals configured.", color = Color(0xFF90A6B6)) }
+                    item { Text("No service intervals configured.", color = MutedText) }
                 }
                 items(schedules, key = { "schedule-${it.id}" }) { schedule ->
                     val due = MaintenanceDueCalculator.evaluate(
@@ -206,7 +208,7 @@ fun VehicleSettingsScreen() {
                         currentOdometerKm = currentOdometerKm,
                         currentEngineHours = null
                     )
-                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF142530))) {
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(schedule.component, color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold)
                             Text("Status: ${due.status.name.replace('_', ' ')}${due.dueBy.takeIf { it.isNotEmpty() }?.let { " • due by ${it.joinToString()}" }.orEmpty()}", color = Color(0xFFE6B459))
@@ -216,7 +218,7 @@ fun VehicleSettingsScreen() {
                                     schedule.intervalDistanceKm?.let { "every ${it.toInt()} km" },
                                     schedule.intervalEngineHours?.let { "every ${it.toInt()} engine hours" }
                                 ).joinToString(" • ").ifEmpty { "No interval configured" },
-                                color = Color(0xFF90A6B6),
+                                color = MutedText,
                                 fontSize = 12.sp
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -268,7 +270,7 @@ fun VehicleSettingsScreen() {
                     items(serviceHistory.take(10), key = { "event-${it.id}" }) { event ->
                         Text(
                             "${DateFormat.getDateInstance().format(Date(event.dateUtc))} • ${event.component} • ${event.description}",
-                            color = Color(0xFF90A6B6),
+                            color = MutedText,
                             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
                         )
                     }
@@ -485,7 +487,7 @@ private fun MaintenanceScheduleEditorDialog(
                 item {
                     Text(
                         "Due is the first configured date, distance, or engine-hour interval reached. Without recorded last-service values, that interval remains unconfigured.",
-                        color = Color(0xFF90A6B6),
+                        color = MutedText,
                         fontSize = 12.sp
                     )
                 }
@@ -550,10 +552,10 @@ private fun MaintenanceScheduleEditorDialog(
 
 @Composable
 fun EmptyStateCard(title: String, detail: String) {
-    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF142530))) {
+    Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(title, color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold)
-            Text(detail, color = Color(0xFF90A6B6))
+            Text(detail, color = MutedText)
         }
     }
 }

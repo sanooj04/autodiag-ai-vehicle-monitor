@@ -27,7 +27,7 @@ object ObdResponseParser {
         val byteTokens = tokens.mapNotNull { token ->
             token.takeIf { it.matches(Regex("[0-9A-F]{2}")) }?.toIntOrNull(16)
         }
-        val serviceIndex = byteTokens.indexOfFirst { it in 0x40..0x7F }
+        val serviceIndex = byteTokens.indexOfFirst { it in 0x40..0x7E }
         if (serviceIndex < 0) return null
 
         val service = byteTokens[serviceIndex]

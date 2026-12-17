@@ -36,6 +36,10 @@ class Elm327Engine(private val transport: ObdTransport) {
             }
             supportedPids = discovered
             supportedPids.isNotEmpty()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            verifiedAdapter = false
+            supportedPids = emptySet()
+            throw cancelled
         } catch (_: Exception) {
             verifiedAdapter = false
             supportedPids = emptySet()
@@ -63,12 +67,23 @@ class Elm327Engine(private val transport: ObdTransport) {
         return transport.sendCommand(normalized)
     }
 
+    suspend fun queryStandardReadOnlyCommand(command: String): String {
+        val normalized = command.trim().uppercase()
+        require(normalized in setOf("0200", "0600", "0900", "0902")) {
+            "Only implemented standard read-only diagnostic requests are allowed"
+        }
+        require(verifiedAdapter && transport.isConnected()) { "Verified ECU connection required" }
+        return transport.sendCommand(normalized)
+    }
+
     suspend fun scanTroubleCodes(mode: DiagnosticMode): DiagnosticScanResult {
         if (!verifiedAdapter || !transport.isConnected()) {
             return DiagnosticScanResult.Failed("Verified ECU connection required")
         }
         return try {
             DiagnosticParser.parse(transport.sendCommand(mode.request), mode)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (exception: Exception) {
             DiagnosticScanResult.Failed(exception.message ?: "DTC scan failed")
         }
@@ -92,6 +107,8 @@ class Elm327Engine(private val transport: ObdTransport) {
             } else {
                 DtcClearResult.Unknown
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             DtcClearResult.Unknown
         }

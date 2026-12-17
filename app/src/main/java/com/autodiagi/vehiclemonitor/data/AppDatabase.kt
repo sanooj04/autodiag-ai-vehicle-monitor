@@ -19,9 +19,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DiagnosticScanEntity::class,
         MaintenanceScheduleEntity::class,
         VehicleAlertEntity::class,
-        VehicleServiceEventEntity::class
+        VehicleServiceEventEntity::class,
+        VehicleAbnormalityEventEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -33,6 +34,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun diagnosticScanDao(): DiagnosticScanDao
     abstract fun maintenanceDao(): MaintenanceDao
     abstract fun vehicleAlertDao(): VehicleAlertDao
+    abstract fun vehicleAbnormalityDao(): VehicleAbnormalityDao
 
     companion object {
         private val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -160,6 +162,36 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS vehicle_abnormality_events (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                            vehicleId TEXT,
+                            sessionId INTEGER,
+                            type TEXT NOT NULL,
+                            parameterPid TEXT NOT NULL,
+                            startTimeUtc INTEGER NOT NULL,
+                            lastSeenUtc INTEGER NOT NULL,
+                            endTimeUtc INTEGER,
+                            observedMinimum REAL NOT NULL,
+                            observedMaximum REAL NOT NULL,
+                            expectedMinimum REAL,
+                            expectedMaximum REAL,
+                            severity TEXT NOT NULL,
+                            sampleCount INTEGER NOT NULL,
+                            ruleVersion TEXT NOT NULL,
+                            dataQuality TEXT NOT NULL,
+                            operatingContext TEXT NOT NULL
+                        )""".trimIndent()
+                    )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_abnormality_events_vehicleId ON vehicle_abnormality_events(vehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_abnormality_events_sessionId ON vehicle_abnormality_events(sessionId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_abnormality_events_startTimeUtc ON vehicle_abnormality_events(startTimeUtc)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_abnormality_events_vehicleId_type_endTimeUtc ON vehicle_abnormality_events(vehicleId, type, endTimeUtc)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -169,7 +201,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "autodiag_database"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
                 INSTANCE = instance
                 instance
             }

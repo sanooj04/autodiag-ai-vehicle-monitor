@@ -2,8 +2,9 @@ package com.autodiagi.vehiclemonitor.ui
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -17,6 +18,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.autodiagi.vehiclemonitor.ui.screens.*
 
 class MainActivity : ComponentActivity() {
@@ -33,13 +35,13 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AutoDiagAppTheme(content: @Composable () -> Unit) {
     val darkColorScheme = darkColorScheme(
-        background = Color(0xFF0C1822),
-        surface = Color(0xFF142530),
-        primary = Color(0xFF42E3B3),
-        onPrimary = Color(0xFF0C1822),
+        background = Night,
+        surface = Panel,
+        primary = Electric,
+        onPrimary = Night,
         onBackground = Color(0xFFF1F6FA),
         onSurface = Color(0xFFF1F6FA),
-        outline = Color(0xFF293C49)
+        outline = Edge, secondary = Electric, surfaceVariant = Edge, onSurfaceVariant = MutedText
     )
     MaterialTheme(colorScheme = darkColorScheme, content = content)
 }
@@ -47,6 +49,8 @@ fun AutoDiagAppTheme(content: @Composable () -> Unit) {
 @Composable
 fun MainScreen() {
     val navController = rememberNavController()
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
     val items = listOf(
         Screen.Dashboard,
         Screen.LiveTelemetry,
@@ -57,51 +61,64 @@ fun MainScreen() {
     )
 
     Scaffold(
-        containerColor = Color(0xFF0C1822),
+        containerColor = Night,
         bottomBar = {
             NavigationBar(
-                containerColor = Color(0xFF142530),
-                tonalElevation = 8.dp
+                containerColor = Panel,
+                tonalElevation = 0.dp
             ) {
-                val navBackStackEntry by navController.currentBackStackEntryAsState()
-                val currentRoute = navBackStackEntry?.destination?.route
-
                 items.forEach { screen ->
                     NavigationBarItem(
-                        icon = { Icon(screen.icon, contentDescription = screen.title) },
-                        label = { Text(screen.title) },
-                        selected = currentRoute == screen.route,
+                        icon = { Icon(screen.icon, contentDescription = null) },
+                        label = { Text(screen.title, fontSize = 11.sp) },
+                        selected = currentRoute == screen.route ||
+                            screen.route == Screen.LiveTelemetry.route && currentRoute?.startsWith("${screen.route}/") == true,
                         onClick = {
                             if (currentRoute != screen.route) {
                                 navController.navigate(screen.route) {
                                     popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
+                                        saveState = screen.route != Screen.Dashboard.route
                                     }
                                     launchSingleTop = true
-                                    restoreState = true
+                                    restoreState = screen.route != Screen.Dashboard.route
+                                }
+                            } else if (screen.route == Screen.Dashboard.route) {
+                                navController.navigate(Screen.Dashboard.route) {
+                                    popUpTo(Screen.Dashboard.route) { inclusive = false }
+                                    launchSingleTop = true
                                 }
                             }
                         },
                         colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = Color(0xFF42E3B3),
-                            selectedTextColor = Color(0xFF42E3B3),
-                            unselectedIconColor = Color(0xFF90A6B6),
-                            unselectedTextColor = Color(0xFF90A6B6),
-                            indicatorColor = Color(0xFF293C49)
+                            selectedIconColor = Electric,
+                            selectedTextColor = Electric,
+                            unselectedIconColor = MutedText,
+                            unselectedTextColor = MutedText,
+                            indicatorColor = Color(0xFF123F54)
                         )
                     )
                 }
             }
         }
     ) { innerPadding ->
+        BackHandler(enabled = currentRoute != Screen.Dashboard.route) {
+            navController.navigate(Screen.Dashboard.route) {
+                popUpTo(Screen.Dashboard.route) { inclusive = false }
+                launchSingleTop = true
+            }
+        }
         NavHost(
             navController = navController,
             startDestination = Screen.Dashboard.route,
             modifier = Modifier.padding(innerPadding)
         ) {
             composable(Screen.Dashboard.route) { MainDashboardScreen(navController) }
-            composable(Screen.LiveTelemetry.route) { LiveTelemetryScreen() }
-            composable(Screen.HealthReport.route) { VehicleHealthScreen() }
+            composable(Screen.LiveTelemetry.route) { LiveTelemetryScreen(navController) }
+            composable(
+                route = "${Screen.LiveTelemetry.route}/pid/{pid}",
+                arguments = listOf(navArgument("pid") { type = androidx.navigation.NavType.StringType })
+            ) { entry -> LiveTelemetryScreen(navController, entry.arguments?.getString("pid")) }
+            composable(Screen.HealthReport.route) { VehicleHealthScreen(navController) }
             composable(Screen.Diagnostics.route) { DiagnosticsScreen() }
             composable(Screen.Trips.route) { TripHistoryScreen() }
             composable(Screen.Settings.route) { VehicleSettingsScreen() }
@@ -113,7 +130,7 @@ sealed class Screen(val route: String, val title: String, val icon: androidx.com
     object Dashboard : Screen("dashboard", "Home", Icons.Default.Dashboard)
     object LiveTelemetry : Screen("telemetry", "Live", Icons.Default.Speed)
     object HealthReport : Screen("health", "Health", Icons.Default.Favorite)
-    object Diagnostics : Screen("diagnostics", "ELM327", Icons.Default.Build)
+    object Diagnostics : Screen("diagnostics", "OBD", Icons.Default.Build)
     object Trips : Screen("trips", "Trips", Icons.Default.Timeline)
-    object Settings : Screen("settings", "Garage", Icons.Default.Settings)
+    object Settings : Screen("settings", "Garage", Icons.Default.DirectionsCar)
 }
