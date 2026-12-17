@@ -54,7 +54,7 @@ import com.autodiagi.vehiclemonitor.obd.SensorReading
 import com.autodiagi.vehiclemonitor.obd.transport.ConnectionState
 import com.autodiagi.vehiclemonitor.service.ObdForegroundService
 import com.autodiagi.vehiclemonitor.service.TimedSensorReading
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
@@ -113,6 +113,10 @@ fun LiveTelemetryScreen(navController: NavController, initialPid: String? = null
     val totalFuel = matchedFuelSessions.sumOf { it.fuelConsumedLiters ?: 0.0 }
     val historicalEconomy = if (totalDistance > 0 && totalFuel > 0) totalDistance / totalFuel else null
     val estimatedRange = FuelEstimator.estimatedRangeKm(remainingLiters, historicalEconomy)
+    val sampleCountFlow = remember(database, state.activeSessionId) {
+        state.activeSessionId?.let { database.telemetryDao().observeSessionSampleCount(it) } ?: flowOf(0L)
+    }
+    val activeSampleCount by sampleCountFlow.collectAsState(0L)
     var sensorQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
     var showAllSensors by remember { mutableStateOf(true) }
@@ -179,7 +183,7 @@ fun LiveTelemetryScreen(navController: NavController, initialPid: String? = null
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            if (state.isRecording) "${activeSamples.size} persisted samples • session ${state.activeSessionId}"
+                            if (state.isRecording) "${activeSampleCount} persisted samples • session ${state.activeSessionId}"
                             else if (state.manualRecordingRequested) "Manual session is starting…"
                             else "Auto starts after sustained fresh RPM; engine-off ends it. Idle is included.",
                             color = Muted,
