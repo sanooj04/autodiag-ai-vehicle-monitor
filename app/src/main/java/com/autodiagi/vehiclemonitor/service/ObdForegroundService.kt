@@ -46,6 +46,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import java.net.SocketTimeoutException
 
 data class TimedSensorReading(
@@ -60,6 +61,7 @@ data class ObdServiceState(
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
     val message: String = "Connect to a verified OBD-II adapter",
     val readings: Map<String, TimedSensorReading> = emptyMap(),
+    val readingHistory: Map<String, List<TimedSensorReading>> = emptyMap(),
     val supportedPidCount: Int = 0,
     val detectedVin: String? = null,
     val vehicleId: String? = null,
@@ -89,7 +91,8 @@ class ObdForegroundService : Service() {
         private const val NOTIFICATION_CHANNEL_ID = "obd_monitoring_channel"
         private const val NOTIFICATION_ID = 1001
         private const val ALERT_CHANNEL_ID = "vehicle_alerts"
-        private const val POLL_INTERVAL_MILLIS = 2_000L
+        private const val POLL_INTERVAL_MILLIS = 250L
+        private const val MAX_HISTORY_PER_SENSOR = 120
         private const val ENGINE_START_CONFIRMATION_POLLS = 3
         private const val ENGINE_STOP_CONFIRMATION_POLLS = 3
         private const val MAX_SAFE_SAMPLE_AGE_MILLIS = 5_000L
@@ -233,42 +236,33 @@ class ObdForegroundService : Service() {
         while (serviceScope.isActive && activeTransport.isConnected()) {
             val sampleTimeUtc = System.currentTimeMillis()
             val elapsedRealtime = SystemClock.elapsedRealtime()
-            val rawResponses = linkedMapOf<String, String>()
             val currentReadings = linkedMapOf<String, TimedSensorReading>()
 
-            pollMutex.withLock {
-                for (pid in pollPids) {
-                    if (!activeTransport.isConnected()) break
-                    try {
+            // Publish each successful response immediately; a slow secondary PID must not
+            // prevent the dashboard from receiving RPM or speed. The same mutex still
+            // serializes every command with scans and clear operations.
+            for (pid in pollPids) {
+                if (!activeTransport.isConnected()) break
+                try {
+                    val decoded = pollMutex.withLock {
                         val response = elm.queryPid(pid)
-                        rawResponses[pid] = response
-                        SensorDecoder.decodeAll(pid, response).forEach { reading ->
-                            currentReadings[reading.name] = TimedSensorReading(
-                                reading,
-                                sampleTimeUtc,
-                                elapsedRealtime,
-                                response
-                            )
+                        val receivedUtc = System.currentTimeMillis()
+                        val receivedElapsed = SystemClock.elapsedRealtime()
+                        SensorDecoder.decodeAll(pid, response).map { reading ->
+                            TimedSensorReading(reading, receivedUtc, receivedElapsed, response)
                         }
-                        val fuelLevel = currentReadings.values.firstOrNull { it.reading.pid == "012F" }
-                        updateLowFuelAlert(database, vehicleId, fuelLevel)
-                    } catch (exception: CancellationException) {
-                        throw exception
-                    } catch (exception: Exception) {
-                        if (!activeTransport.isConnected()) throw exception
                     }
+                    decoded.forEach { currentReadings[it.reading.name] = it }
+                    if (decoded.isNotEmpty()) publishReadings(decoded)
+                } catch (exception: CancellationException) {
+                    throw exception
+                } catch (exception: Exception) {
+                    if (!activeTransport.isConnected()) throw exception
                 }
             }
-
             if (!activeTransport.isConnected()) throw IllegalStateException("Adapter connection was lost")
-            if (currentReadings.isNotEmpty()) {
-                val oldReadings = mutableState.value.readings
-                mutableState.value = mutableState.value.copy(
-                    connectionState = ConnectionState.ECU_CONNECTED,
-                    message = "Verified ECU telemetry is updating",
-                    readings = oldReadings + currentReadings
-                )
-            }
+            // Evaluate a fuel-level alert once per sweep, outside the command lock.
+            updateLowFuelAlert(database, vehicleId, currentReadings.values.firstOrNull { it.reading.pid == "012F" })
 
             val rpm = currentReadings.values.firstOrNull { it.reading.pid == "010C" }?.reading?.value
             val speed = currentReadings.values.firstOrNull { it.reading.pid == "010D" }?.reading?.value
@@ -306,10 +300,9 @@ class ObdForegroundService : Service() {
                         value = eligibleFuelRate,
                         unit = "L/h"
                     )
-                    currentReadings[estimated.name] = mafSample.copy(
-                        reading = estimated,
-                        quality = "estimated_assumption"
-                    )
+                    val estimatedSample = mafSample.copy(reading = estimated, quality = "estimated_assumption")
+                    currentReadings[estimated.name] = estimatedSample
+                    publishReadings(listOf(estimatedSample))
                 }
             }
 
@@ -411,6 +404,26 @@ class ObdForegroundService : Service() {
         }
     }
 
+    private fun publishReadings(samples: List<TimedSensorReading>) {
+        mutableState.update { previous ->
+            if (previous.connectionState != ConnectionState.ECU_CONNECTED) return@update previous
+            val latest = previous.readings.toMutableMap()
+            val history = previous.readingHistory.toMutableMap()
+            for (sample in samples) {
+                val key = sample.reading.name
+                latest[key] = sample
+                val prior = history[key].orEmpty()
+                if (prior.lastOrNull()?.elapsedRealtimeMillis != sample.elapsedRealtimeMillis) {
+                    history[key] = (prior + sample).takeLast(MAX_HISTORY_PER_SENSOR)
+                }
+                if (sample.reading.pid == "015E") {
+                    latest.remove("Estimated Fuel Rate (petrol assumption)")
+                }
+            }
+            previous.copy(readings = latest, readingHistory = history)
+        }
+    }
+
     private suspend fun scanAllDiagnosticModes() {
         val elm = engine ?: return
         if (mutableState.value.connectionState != ConnectionState.ECU_CONNECTED) {
@@ -448,13 +461,6 @@ class ObdForegroundService : Service() {
             mutableState.value = current.copy(message = "A verified, live ECU connection is required")
             return
         }
-        val nowElapsed = SystemClock.elapsedRealtime()
-        val rpmSample = current.readings.values.firstOrNull { it.reading.pid == "010C" }
-        val speedSample = current.readings.values.firstOrNull { it.reading.pid == "010D" }
-        val fresh = rpmSample != null && speedSample != null &&
-            nowElapsed - rpmSample.elapsedRealtimeMillis in 0..MAX_SAFE_SAMPLE_AGE_MILLIS &&
-            nowElapsed - speedSample.elapsedRealtimeMillis in 0..MAX_SAFE_SAMPLE_AGE_MILLIS
-
         pollMutex.withLock {
             val database = AppDatabase.getDatabase(applicationContext)
             val preClear = elm.scanTroubleCodes(DiagnosticMode.STORED)
@@ -464,9 +470,22 @@ class ObdForegroundService : Service() {
                 return
             }
 
+            // Never authorize a clear from measurements captured before waiting for the
+            // mutex or before the evidence scan. Query both again while holding it.
+            val checkedAt = SystemClock.elapsedRealtime()
+            val stationaryReadings = try {
+                val rpm = SensorDecoder.decode("010C", elm.queryPid("010C"))?.value
+                val speed = SensorDecoder.decode("010D", elm.queryPid("010D"))?.value
+                rpm to speed
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (_: Exception) {
+                null to null
+            }
+            val fresh = SystemClock.elapsedRealtime() - checkedAt in 0..MAX_SAFE_SAMPLE_AGE_MILLIS
             when (elm.clearDiagnosticTroubleCodes(
-                rpm = rpmSample?.reading?.value,
-                speedKmh = speedSample?.reading?.value,
+                rpm = stationaryReadings.first,
+                speedKmh = stationaryReadings.second,
                 measurementsFresh = fresh,
                 userConfirmed = true
             )) {
