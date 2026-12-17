@@ -4,6 +4,12 @@ import com.autodiagi.vehiclemonitor.ui.*
 
 import android.os.SystemClock
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -67,15 +73,16 @@ fun LiveTelemetryScreen(navController: NavController, initialPid: String? = null
     val sessions by database.recordingSessionDao().getAllSessions().collectAsState(emptyList())
     val state by ObdForegroundService.state.collectAsState()
     val live = state.connectionState == ConnectionState.ECU_CONNECTED
-    val ageNow = SystemClock.elapsedRealtime()
+    var ageNow by remember { mutableStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(Unit) { while (true) { ageNow = SystemClock.elapsedRealtime(); delay(1000) } }
     val readings = state.readings.values.sortedBy { it.reading.name }
     val freshReadings = readings.filter {
-        live && ageNow - it.elapsedRealtimeMillis in 0..FRESHNESS_WINDOW_MILLIS
+        live && (ageNow - it.elapsedRealtimeMillis).coerceAtLeast(0L) <= FRESHNESS_WINDOW_MILLIS
     }
 
     fun reading(pid: String): TimedSensorReading? = readings.firstOrNull { it.reading.pid == pid }
     fun fresh(pid: String): TimedSensorReading? = reading(pid)?.takeIf {
-        live && ageNow - it.elapsedRealtimeMillis in 0..FRESHNESS_WINDOW_MILLIS
+        live && (ageNow - it.elapsedRealtimeMillis).coerceAtLeast(0L) <= FRESHNESS_WINDOW_MILLIS
     }
 
     val rpm = fresh("010C")
@@ -85,14 +92,14 @@ fun LiveTelemetryScreen(navController: NavController, initialPid: String? = null
     val directFuelRate = fresh("015E")
     val estimatedFuelRate = readings.firstOrNull {
         it.reading.name.contains("Estimated Fuel Rate") &&
-            live && ageNow - it.elapsedRealtimeMillis in 0..FRESHNESS_WINDOW_MILLIS
+            live && (ageNow - it.elapsedRealtimeMillis).coerceAtLeast(0L) <= FRESHNESS_WINDOW_MILLIS
     }
     val fuelRate = directFuelRate ?: estimatedFuelRate
     val fuelDisplay = remember(speed?.reading?.value, fuelRate?.reading?.value, estimatedFuelRate) {
         FuelDisplayCalculator.calculate(
             speedKmh = speed?.reading?.value?.toDouble(),
             fuelRateLph = fuelRate?.reading?.value?.toDouble(),
-            estimated = estimatedFuelRate != null
+            estimated = directFuelRate == null && estimatedFuelRate != null
         )
     }
     val fuelLevel = fresh("012F")?.reading?.value?.toDouble()
@@ -106,19 +113,16 @@ fun LiveTelemetryScreen(navController: NavController, initialPid: String? = null
     val totalFuel = matchedFuelSessions.sumOf { it.fuelConsumedLiters ?: 0.0 }
     val historicalEconomy = if (totalDistance > 0 && totalFuel > 0) totalDistance / totalFuel else null
     val estimatedRange = FuelEstimator.estimatedRangeKm(remainingLiters, historicalEconomy)
-    val sampleFlow = remember(state.activeSessionId) {
-        state.activeSessionId?.let { database.telemetryDao().getSamplesForSession(it) } ?: emptyFlow()
-    }
-    val activeSamples by sampleFlow.collectAsState(emptyList())
+    var sensorQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
-    var showAllSensors by remember { mutableStateOf(false) }
+    var showAllSensors by remember { mutableStateOf(true) }
     var selectedPid by remember(initialPid) { mutableStateOf(initialPid) }
     var favorites by remember { mutableStateOf(setOf("010C", "010D", "0105", "0142")) }
     var chartRangeMillis by remember { mutableStateOf(60_000L) }
 
     val categories = listOf("All", "Favourites", "Engine", "Fuel", "Air", "Electrical", "Other")
     val visible = readings.filter { timed ->
-        when (selectedCategory) {
+        (timed.reading.name.contains(sensorQuery, true) || timed.reading.pid.contains(sensorQuery, true)) && when (selectedCategory) {
             "Favourites" -> timed.reading.pid in favorites
             else -> sensorCategory(timed.reading.pid) == selectedCategory || selectedCategory == "All"
         }
@@ -218,7 +222,7 @@ fun LiveTelemetryScreen(navController: NavController, initialPid: String? = null
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 LiveValueCard("Instant fuel economy", fuelDisplayText(fuelDisplay), "015E / MAF provenance", Modifier.weight(1f)) {
-                    selectedPid = "015E"
+                    selectedPid = fuelRate?.reading?.pid ?: "015E"
                 }
                 LiveValueCard(
                     "Coolant temperature",
@@ -233,7 +237,7 @@ fun LiveTelemetryScreen(navController: NavController, initialPid: String? = null
                 LiveValueCard(
                     "Fuel level",
                     fuelLevel?.let { "${it.fmt()}%" } ?: unavailableText(live, reading("012F")),
-                    remainingLiters?.let { "${it.fmt()} L • estimate" } ?: "Tank capacity not configured",
+                    remainingLiters?.let { "${it.fmt()} L • estimate" } ?: if (capacity == null || capacity <= 0) "Tank capacity not configured" else "No fresh fuel level",
                     Modifier.weight(1f)
                 ) { selectedPid = "012F" }
                 LiveValueCard(
@@ -268,7 +272,8 @@ fun LiveTelemetryScreen(navController: NavController, initialPid: String? = null
                 Text(if (showAllSensors) "Hide all (${readings.size})" else "Show all (${readings.size})")
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (showAllSensors) OutlinedTextField(value = sensorQuery, onValueChange = { sensorQuery = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Search sensor or PID") })
+            if (showAllSensors) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 categories.forEach { category ->
                     TextButton(onClick = { selectedCategory = category }) {
                         Text(category, color = if (category == selectedCategory) Cyan else Muted)
@@ -299,28 +304,36 @@ fun LiveTelemetryScreen(navController: NavController, initialPid: String? = null
                 )
             }
         }
-        selectedPid?.let { pid ->
-            item {
-                Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(16.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Recorded sensor graph • PID $pid", color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold)
-                            TextButton(onClick = { selectedPid = null }) { Text("Close") }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            listOf(30_000L to "30s", 60_000L to "60s", 300_000L to "5m", Long.MAX_VALUE to "Session")
-                                .forEach { (range, label) -> TextButton(onClick = { chartRangeMillis = range }) { Text(label) } }
-                        }
-                        TelemetryTimeSeriesChart(activeSamples, pid, chartRangeMillis)
-                    }
-                }
-            }
-        }
         item {
             TextButton(onClick = { navController.navigate("trips") }) {
                 Text("Open saved sessions, reports and CSV export")
             }
         }
+    }
+    selectedPid?.let { pid ->
+        val history = state.readingHistory.values.filter { it.firstOrNull()?.reading?.pid == pid }.firstOrNull().orEmpty()
+        val chartSamples = remember(history) {
+            history.mapIndexed { index, s ->
+                TelemetrySampleEntity(id = index.toLong() + 1, sessionId = null, vehicleId = state.vehicleId,
+                    timestampUtc = s.timestampUtc, elapsedRealtimeMillis = s.elapsedRealtimeMillis,
+                    pid = s.reading.pid, name = s.reading.name, value = s.reading.value.toDouble(),
+                    unit = s.reading.unit, rawResponse = s.rawResponse, quality = s.quality,
+                    source = if (s.quality == "valid") "ecu" else "estimated_maf_petrol", ecuId = null)
+            }
+        }
+        AlertDialog(onDismissRequest = { selectedPid = null },
+            title = { Text(history.lastOrNull()?.reading?.name ?: "Sensor $pid") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(history.lastOrNull()?.let { "${formatReading(it.reading.value)} ${it.reading.unit} • ${sampleAge(it)}" } ?: "Waiting for valid samples", color = Cyan)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf(30_000L to "30s", 60_000L to "60s", 300_000L to "5m", Long.MAX_VALUE to "Buffer")
+                            .forEach { (range, label) -> TextButton(onClick = { chartRangeMillis = range }) { Text(label, color = if (range == chartRangeMillis) Cyan else Muted) } }
+                    }
+                    TelemetryTimeSeriesChart(chartSamples, pid, chartRangeMillis)
+                    Text("Live history · up to 120 samples per sensor", color = Muted, fontSize = 11.sp)
+                }
+            }, confirmButton = { TextButton(onClick = { selectedPid = null }) { Text("Close") } })
     }
 }
 
@@ -348,7 +361,9 @@ private fun LiveGaugeCard(
                 drawArc(Color(0xFF2C3A49), -215f, 250f, false, style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round))
                 val valueColor = Color(tint)
                 if (sample != null) {
-                    drawArc(valueColor, -215f, 250f, false, style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round))
+                    val scale = if (unit == "RPM") 8000f else 240f
+                    val sweep = (sample.reading.value / scale).coerceIn(0f, 1f) * 250f
+                    if (sweep > 0f) drawArc(valueColor, -215f, sweep, false, style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round))
                 }
             }
             Text(
@@ -418,7 +433,7 @@ private fun TelemetryReadingCard(
             Column(Modifier.weight(1f).clickable(onClick = onSelect), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(sample.reading.name, color = Muted, fontSize = 12.sp)
                 Text(
-                    if (connected && !fresh) "Unavailable" else "${formatReading(sample.reading.value)} ${sample.reading.unit}",
+                    (if (sample.reading.unit == "boolean") { if (sample.reading.value == 0f) "Off" else "On" } else "${formatReading(sample.reading.value)} ${sample.reading.unit}") + if (connected && !fresh) " • last" else "",
                     color = if (fresh) Color(0xFF35D9B1) else Color(0xFFF1F6FA),
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
