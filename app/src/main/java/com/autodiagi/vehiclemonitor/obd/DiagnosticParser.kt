@@ -13,27 +13,38 @@ data class DiagnosticTroubleCode(
 )
 
 sealed interface DiagnosticScanResult {
-    data class Success(val codes: List<DiagnosticTroubleCode>, val rawResponse: String = "") : DiagnosticScanResult
-    data class Failed(val reason: String) : DiagnosticScanResult
+    data class Success(val codes: List<DiagnosticTroubleCode>, val rawResponse: String = "", val responders: Set<String?> = emptySet()) : DiagnosticScanResult
+    data class Failed(val reason: String, val raw: String = "") : DiagnosticScanResult
 }
 
 object DiagnosticParser {
-    fun parse(response: String, mode: DiagnosticMode): DiagnosticScanResult {
+    fun parse(response: String, mode: DiagnosticMode, requireCount: Boolean = false): DiagnosticScanResult {
         val matchingFrames = ObdResponseParser.frames(response)
-            .filter { it.service == mode.responseService }
-        if (matchingFrames.isEmpty()) return DiagnosticScanResult.Failed("No valid ${mode.label.lowercase()} DTC response")
-
+        fun fail(reason: String) = DiagnosticScanResult.Failed(reason, response)
+        if (matchingFrames.isEmpty()) return fail("Unverified ${mode.label} response")
+        if (matchingFrames.all { it.service == 0x7F && it.pid == mode.request.toInt(16) && it.data == listOf(0x11) })
+            return fail("Unsupported ${mode.label} service")
+        if (matchingFrames.any { it.service != mode.responseService } ||
+            matchingFrames.groupBy { it.header }.any { it.value.size != 1 })
+            return fail("Partial or ambiguous ${mode.label} response")
         val codes = matchingFrames.flatMap { frame ->
-            val payload = frame.data
-            if (payload.isEmpty() || payload.size % 2 != 0) {
-                return DiagnosticScanResult.Failed("Malformed ${mode.label.lowercase()} DTC response")
+            val bytes = frame.data
+            // CAN includes the DTC count. Legacy replies consist of pairs only.
+            val payload = when {
+                bytes.isEmpty() -> null
+                bytes.size % 2 == 0 && frame.header == null && !requireCount -> bytes
+                bytes.first() * 2 == bytes.size - 1 -> bytes.drop(1)
+                else -> null
+            }
+            if (payload == null || bytes.size % 2 == 1 && payload.chunked(2).any { it == listOf(0,0) }) {
+                return fail("Malformed ${mode.label.lowercase()} DTC response")
             }
             payload.chunked(2).mapNotNull { bytes ->
                 if (bytes[0] == 0 && bytes[1] == 0) return@mapNotNull null
                 DiagnosticTroubleCode(decodeCode(bytes[0], bytes[1]), mode, frame.header)
             }
         }
-        return DiagnosticScanResult.Success(codes.distinctBy { Triple(it.code, it.mode, it.ecu) }, response)
+        return DiagnosticScanResult.Success(codes.distinctBy { Triple(it.code, it.mode, it.ecu) }, response, matchingFrames.map { it.header }.toSet())
     }
 
     private fun decodeCode(first: Int, second: Int): String {

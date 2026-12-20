@@ -88,6 +88,7 @@ class BluetoothClassicTransport(private val bluetoothAdapter: BluetoothAdapter?)
             }
             val output = outputStream ?: throw IllegalStateException("Not connected to Bluetooth device")
             val input = inputStream ?: throw IllegalStateException("Not connected to Bluetooth device")
+            try {
             output.write("$command\r".toByteArray(Charsets.US_ASCII))
             output.flush()
 
@@ -104,6 +105,10 @@ class BluetoothClassicTransport(private val bluetoothAdapter: BluetoothAdapter?)
                 }
             }
             throw java.net.SocketTimeoutException("Timed out waiting for the ELM327 prompt")
+            } catch (failure: Exception) {
+                withContext(kotlinx.coroutines.NonCancellable) { disconnect() }
+                throw failure
+            }
         }
     }
 

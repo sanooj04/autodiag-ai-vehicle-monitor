@@ -94,7 +94,7 @@ class WifiTcpTransport(private val context: Context? = null) : ObdTransport {
                 }
                 throw SocketTimeoutException("Timed out waiting for the ELM327 prompt")
             } catch (exception: Exception) {
-                disconnect()
+                withContext(kotlinx.coroutines.NonCancellable) { disconnect() }
                 throw exception
             }
         }
@@ -112,8 +112,9 @@ class WifiTcpTransport(private val context: Context? = null) : ObdTransport {
 
     private fun isAllowedCommand(command: String): Boolean {
         val normalized = command.trim().uppercase()
-        return normalized in setOf("ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0", "ATI", "03", "04", "07", "0A", "0200", "0600") ||
-            normalized.matches(Regex("01[0-9A-F]{2}")) ||
+        return normalized in setOf("ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATH1", "ATSP0", "ATDPN", "ATI", "03", "04", "07", "0A", "0200", "0600") ||
+            normalized.matches(Regex("0[16][0-9A-F]{2}")) ||
+            normalized.matches(Regex("22[0-9A-F]{4}")) ||
             normalized.matches(Regex("09(?:00|02)"))
     }
 

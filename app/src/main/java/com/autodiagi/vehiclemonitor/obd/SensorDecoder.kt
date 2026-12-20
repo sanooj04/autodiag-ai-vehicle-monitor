@@ -8,9 +8,25 @@ data class SensorReading(
 )
 
 object SensorDecoder {
+    private val quality = com.autodiagi.vehiclemonitor.diagnostics.ReportQuality
+    private fun readiness(bytes: List<Int>): List<SensorReading> {
+        val raw = quality.driveCycle(bytes) ?: return emptyList()
+        if (raw.a != 0) return emptyList()
+        val diesel = raw.b and 8 != 0
+        val types = if (diesel) listOf("NMHC catalyst","NOx/SCR",null,"Boost",null,"Exhaust sensor","PM filter","EGR/VVT")
+            else listOf("Catalyst","Heated catalyst","EVAP","Secondary air","GPF","Oxygen sensor","Oxygen heater","EGR/VVT")
+        val names = listOf("Misfire","Fuel system","Components") + types
+        val enabled = (raw.b and 7) or (raw.c shl 3)
+        val incomplete = ((raw.b shr 4) and 7) or (raw.d shl 3)
+        val type = if (diesel) "compression" else "spark"
+        return names.mapIndexedNotNull { i, name ->
+            if (name == null || enabled and (1 shl i) == 0) null
+            else SensorReading("0141", "Drive cycle · $type · $name", if (incomplete and (1 shl i) == 0) 1f else 0f, "readiness")
+        }.ifEmpty { listOf(SensorReading("0141", "Drive cycle · $type · monitors enabled", 0f, "count")) }
+    }
     private val definitions = mapOf(
         "0101" to SensorDefinition("MIL On", "boolean", 4) { a, _, _, _ -> if (a and 0x80 != 0) 1f else 0f },
-        "0103" to SensorDefinition("Fuel System Status", "status", 2) { a, b, _, _ -> a * 256f + b },
+        "0103" to SensorDefinition("Fuel system 1", "status", 2) { a, _, _, _ -> a.toFloat() },
         "0104" to SensorDefinition("Calculated Engine Load", "%", 1) { a, _, _, _ -> percent(a) },
         "0105" to SensorDefinition("Coolant Temp", "°C", 1) { a, _, _, _ -> a - 40f },
         "0106" to SensorDefinition("Short Term Fuel Trim Bank 1", "%", 1) { a, _, _, _ -> trim(a) },
@@ -21,7 +37,7 @@ object SensorDecoder {
         "010B" to SensorDefinition("Intake Manifold Pressure", "kPa", 1) { a, _, _, _ -> a.toFloat() },
         "010C" to SensorDefinition("Engine RPM", "RPM", 2) { a, b, _, _ -> (a * 256f + b) / 4f },
         "010D" to SensorDefinition("Vehicle Speed", "km/h", 1) { a, _, _, _ -> a.toFloat() },
-        "010E" to SensorDefinition("Timing Advance", "°", 1) { a, _, _, _ -> (a - 64f) / 2f },
+        "010E" to SensorDefinition("Ignition timing advance", "°", 1) { a, _, _, _ -> a / 2f - 64f },
         "010F" to SensorDefinition("Intake Air Temp", "°C", 1) { a, _, _, _ -> a - 40f },
         "0110" to SensorDefinition("MAF Air Flow", "g/s", 2) { a, b, _, _ -> (a * 256f + b) / 100f },
         "0111" to SensorDefinition("Throttle Position", "%", 1) { a, _, _, _ -> percent(a) },
@@ -58,11 +74,19 @@ object SensorDecoder {
     fun decodeAll(pid: String, response: String): List<SensorReading> {
         val normalizedPid = pid.uppercase()
         if (normalizedPid.length != 4 || normalizedPid.take(2) != "01") return emptyList()
-        val definition = definitions[normalizedPid] ?: oxygenDefinition(normalizedPid) ?: catalystDefinition(normalizedPid)
-            ?: return emptyList()
         val payload = ObdResponseParser.payload(response, 0x41, normalizedPid.substring(2).toIntOrNull(16) ?: return emptyList())
             ?: return emptyList()
-        if (payload.size < definition.length) return emptyList()
+        when (normalizedPid) {
+            "0141" -> return readiness(payload)
+            "0147" -> return quality.throttleB(payload)?.let { listOf(SensorReading("0147","Absolute throttle B", it.toFloat(), "%")) }.orEmpty()
+            "0113" -> return quality.oxygenPresence(payload)?.let { positions ->
+                val label = positions.joinToString { "B${it.bank}S${it.sensor}" }.ifEmpty { "none" }
+                listOf(SensorReading("0113","Oxygen sensors · $label", positions.size.toFloat(), "count"))
+            }.orEmpty()
+        }
+        val definition = definitions[normalizedPid] ?: oxygenDefinition(normalizedPid) ?: catalystDefinition(normalizedPid)
+            ?: return emptyList()
+        if (payload.size != definition.length) return emptyList()
 
         val value = definition.decode(
             payload[0],
@@ -74,13 +98,16 @@ object SensorDecoder {
         val readings = mutableListOf(SensorReading(normalizedPid, definition.name, value, definition.unit))
         val pidNumber = normalizedPid.substring(2).toIntOrNull(16) ?: return readings
         when (pidNumber) {
+            0x03 -> if (payload[1] != 0) {
+                readings += SensorReading(normalizedPid, "Fuel system 2", payload[1].toFloat(), "status")
+            }
             0x01 -> readings += SensorReading(normalizedPid, "Stored DTC Count", (payload[0] and 0x7F).toFloat(), "count")
-            in 0x14..0x1B -> readings += SensorReading(
+            in 0x14..0x1B -> quality.oxygenSensor(payload)?.trimPercent?.let { readings += SensorReading(
                 normalizedPid,
                 "Oxygen Sensor ${pidNumber - 0x13} Fuel Trim",
-                trim(payload[1]),
+                it.toFloat(),
                 "%"
-            )
+            ) }
             in 0x24..0x2B -> readings += SensorReading(
                 normalizedPid,
                 "Wide Range O2 Sensor ${pidNumber - 0x23} Voltage",
@@ -98,17 +125,31 @@ object SensorDecoder {
     }
 
     fun supportedPids(response: String, mode: Int = 0x01, basePid: Int = 0x00): Set<String>? {
-        val payload = ObdResponseParser.payload(response, mode + 0x40, basePid) ?: return null
-        if (payload.size < 4) return null
-        val bitmap = payload.take(4).fold(0L) { value, byte -> (value shl 8) or byte.toLong() }
-        val base = basePid + 1
-        return (0 until 32)
-            .filter { offset -> bitmap and (1L shl (31 - offset)) != 0L }
-            .mapTo(linkedSetOf()) { offset -> "%02X%02X".format(mode, base + offset) }
+        val replies = ObdResponseParser.frames(response)
+        if (basePid !in 0..224 || basePid % 32 != 0 ||
+            replies.any { it.service != mode + 0x40 || it.pid != basePid || it.data.size != 4 } ||
+            replies.filter { it.header != null }.groupBy { it.header }.any { it.value.size > 1 }) return null
+        if (replies.isEmpty()) return null
+        return replies.flatMapTo(linkedSetOf()) { frame ->
+            (0 until 32).filter { bit ->
+                frame.data[bit / 8] and (0x80 ushr (bit % 8)) != 0 && basePid + bit < 255
+            }.map { bit -> "%02X%02X".format(mode, basePid + bit + 1) }
+        }
+    }
+
+    fun fuelStatus(code: Int): String = when (code) {
+        0 -> "No status"
+        1 -> "Open loop · warming up"
+        2 -> "Closed loop · oxygen feedback"
+        4 -> "Open loop · load or deceleration"
+        8 -> "Open loop · system fault"
+        16 -> "Closed loop · feedback fault"
+        else -> "Unknown status ($code)"
     }
 
     fun knownPids(): Set<String> = buildSet {
         addAll(definitions.keys)
+        addAll(listOf("0141","0147","0113"))
         addAll((0x14..0x1B).map { "01%02X".format(it) })
         addAll((0x24..0x2B).map { "01%02X".format(it) })
         addAll((0x34..0x3B).map { "01%02X".format(it) })

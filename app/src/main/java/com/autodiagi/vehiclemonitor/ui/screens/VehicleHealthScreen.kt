@@ -10,6 +10,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.FilterChip
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,8 +45,16 @@ import com.autodiagi.vehiclemonitor.data.AppDatabase
 import com.autodiagi.vehiclemonitor.data.VehicleAbnormalityEventEntity
 import com.autodiagi.vehiclemonitor.obd.transport.ConnectionState
 import com.autodiagi.vehiclemonitor.service.ObdForegroundService
+import com.autodiagi.vehiclemonitor.service.forVehicle
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.key
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.autodiagi.vehiclemonitor.analysis.SessionEvidence
+import com.autodiagi.vehiclemonitor.analysis.sessionEvidence
+import com.autodiagi.vehiclemonitor.analysis.savedEvidence
+import com.autodiagi.vehiclemonitor.analysis.faultLines
 
 @Composable
 fun VehicleHealthScreen(navController: NavController) {
@@ -52,24 +63,30 @@ fun VehicleHealthScreen(navController: NavController) {
     val profile by database.vehicleDao().getVehicleProfile().collectAsState(null)
     val sessions by database.recordingSessionDao().getAllSessions().collectAsState(emptyList())
     val allAlerts by database.vehicleAlertDao().getAllAlerts().collectAsState(emptyList())
-    val obdState by ObdForegroundService.state.collectAsState()
+    val rawState by ObdForegroundService.state.collectAsState()
+    val obdState = rawState.forVehicle(profile?.id)
     val selectedId = profile?.id
-    val rpmSamplesFlow = remember(selectedId) {
-        selectedId?.let { database.telemetryDao().getWarmIdleRpmSamples(it) } ?: emptyFlow()
+    val matchingSessions = savedEvidence(sessions, selectedId)
+    val report by key(selectedId) {
+        reportState<List<SessionEvidence>?>(null, matchingSessions) {
+            val vehicle = selectedId ?: return@reportState null
+            withContext(Dispatchers.IO) {
+                matchingSessions.map { session ->
+                    sessionEvidence(session, database.telemetryDao().healthPoints(session.id, vehicle))
+                }
+            }
+        }
     }
-    val warmIdleCountFlow = remember(selectedId) {
-        selectedId?.let { database.telemetryDao().getWarmIdleSessionCount(it) } ?: emptyFlow()
-    }
-    val rpmSamples by rpmSamplesFlow.collectAsState(emptyList())
-    val warmIdleTripCount by warmIdleCountFlow.collectAsState(0)
-    val matchingSessions = sessions.filter { it.vehicleId == selectedId && it.status == "completed" }
-    val recentSessionIds = sessions
-        .filter { it.vehicleId == selectedId }
-        .sortedByDescending { it.startTimeUtc }
+    val evidence = report.orEmpty()
+    val qualifying = evidence.filter { it.session.status == "completed" && it.warmIdle.isNotEmpty() }
+    val warmIdleTripCount = qualifying.size
+    val rpmSamples = qualifying.flatMap { it.warmIdle.takeLast(400) }.take(2000)
+    val recentSessionIds = evidence.filter { it.moving }.map { it.session }
+        .sortedWith(compareByDescending<com.autodiagi.vehiclemonitor.data.RecordingSessionEntity> { it.startTimeUtc }.thenByDescending { it.id })
         .take(2)
         .map { it.id }
     val baseline = remember(rpmSamples, warmIdleTripCount) {
-        VehicleBaselineEngine().calculateBaseline(rpmSamples.map(Double::toFloat), warmIdleTripCount)
+        VehicleBaselineEngine().calculateBaseline(rpmSamples, warmIdleTripCount)
     }
     val alerts = allAlerts.filter { it.vehicleId == selectedId && it.resolvedAtUtc == null }
     val scansFlow = remember(selectedId) {
@@ -77,26 +94,29 @@ fun VehicleHealthScreen(navController: NavController) {
     }
     val scans by scansFlow.collectAsState(emptyList())
     val dtcScans = scans.filter { it.mode in setOf("STORED", "PENDING", "PERMANENT") }
-    val latestDtcScans = dtcScans.groupBy { it.mode }.values.mapNotNull { it.maxByOrNull { scan -> scan.scannedAtUtc } }
+
     val deepEvidence = scans.filter { it.mode !in setOf("STORED", "PENDING", "PERMANENT") }
     val latestDeepEvidence = deepEvidence.groupBy { it.mode }.values.mapNotNull { it.maxByOrNull { scan -> scan.scannedAtUtc } }
     val abnormalitiesFlow = remember(selectedId) {
         selectedId?.let { database.vehicleAbnormalityDao().getForVehicle(it) } ?: emptyFlow()
     }
     val abnormalityEvents by abnormalitiesFlow.collectAsState(emptyList())
-    var abnormalityFilter by remember(selectedId) { mutableStateOf("All") }
-    val latestCoolant = obdState.readings.values.firstOrNull { it.reading.pid == "0105" }
+    val historyFilters = buildList {
+        addAll(listOf("All", "Active", "Resolved"))
+        if (recentSessionIds.isNotEmpty()) add("Latest drive")
+        if (recentSessionIds.size > 1) add("Previous drive")
+    }
+    var selectedFilter by remember(selectedId) { mutableStateOf("All") }
+    val abnormalityFilter = selectedFilter.takeIf { it in historyFilters } ?: "All"
     val scope = rememberCoroutineScope()
-    val coolantFresh = latestCoolant != null &&
-        SystemClock.elapsedRealtime() - latestCoolant.elapsedRealtimeMillis in 0..10_000L &&
-        obdState.connectionState == ConnectionState.ECU_CONNECTED
+    val connected = obdState.connectionState == ConnectionState.ECU_CONNECTED
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(Night).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text("Vehicle Health Evidence", color = Color(0xFFF1F6FA), fontSize = 23.sp, fontWeight = FontWeight.Bold)
+            Text("Vehicle Health Evidence", color = palette.text, fontSize = 23.sp, fontWeight = FontWeight.Bold)
             Text(
                 profile?.let { "${it.make} ${it.model} • profile-specific local data" } ?: "Select a vehicle to scope health evidence",
                 color = MutedText,
@@ -104,30 +124,52 @@ fun VehicleHealthScreen(navController: NavController) {
             )
         }
         item {
+            val drives = evidence.count { it.moving }
+            val idle = evidence.count { !it.moving && (it.peakRpm ?: 0.0) > 0 && it.peakSpeed == 0.0 }
+            val partial = evidence.count { it.session.status == "interrupted" }
+            val detail = when {
+                selectedId == null -> "Select a vehicle to view its records"
+                report == null -> "Reading saved sessions…"
+                evidence.isEmpty() -> if (obdState.isRecording && obdState.vehicleId == selectedId)
+                    "Recording in progress · report available when saved" else "No saved sessions for this vehicle"
+                else -> buildString {
+                    append("${evidence.size} saved · ${evidence.size - partial} completed · $partial interrupted\n")
+                    append("Drives $drives · Stationary $idle")
+                    val other = evidence.size - drives - idle
+                    if (other > 0) append(" · Unclassified $other")
+                    append("\nRecorded distance %.1f km".format(evidence.sumOf { it.session.distanceKm ?: 0.0 }))
+                    evidence.mapNotNull { it.peakCoolant }.maxOrNull()?.let { append(" · Peak coolant ${it.toInt()} °C") }
+                    append("\nOpen alerts ${alerts.size} · Warm idle $warmIdleTripCount qualifying")
+                    if (partial > 0) append("\nInterrupted sessions include only readings saved before the connection ended.")
+                }
+            }
+            EvidenceCard("Vehicle health report", detail) { navController.navigate(Screen.Trips.route) }
+        }
+        if (qualifying.isNotEmpty()) item {
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text("Warm-idle reference", color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold)
+                    Text("Typical warm idle", color = palette.text, fontWeight = FontWeight.Bold)
                     Text(
                         when {
                             profile == null -> "Unavailable: no selected vehicle"
-                            baseline == null -> "Learning: $warmIdleTripCount qualifying sessions and ${rpmSamples.size} valid samples; at least 5 sessions and 30 samples are required."
+                            baseline == null -> "Learning from $warmIdleTripCount completed sessions and ${rpmSamples.size} samples. Needs 5 sessions and 30 samples."
                             else -> "Reference median ${baseline.baselineValue.toInt()} RPM • robust spread ${baseline.standardDeviation.toInt()} RPM • ${baseline.sampleCount} valid samples"
                         },
-                        color = if (baseline == null) Color(0xFFE6B459) else Electric
+                        color = if (baseline == null) palette.warning else Electric
                     )
                     Text(
-                        "This is a vehicle-specific stability reference, not a safety score or factory specification. Comparisons require warm coolant and zero reported speed.",
+                        "Based on this vehicle at 0 km/h with coolant at 70–105 °C. Use it to compare idle RPM over time.",
                         color = MutedText,
                         fontSize = 12.sp
                     )
-                    Text("${matchingSessions.size} completed sessions for this vehicle", color = MutedText, fontSize = 12.sp)
+
                 }
             }
         }
         item {
-            Text("Current and scanned evidence", color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text(if (connected) "Current and saved evidence" else "Saved diagnostic evidence", color = palette.text, fontWeight = FontWeight.Bold, fontSize = 18.sp)
         }
-        item {
+        if (connected) item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     enabled = obdState.connectionState == ConnectionState.ECU_CONNECTED && !obdState.scanInProgress,
@@ -149,12 +191,15 @@ fun VehicleHealthScreen(navController: NavController) {
                 ) { Text("Deep scan") }
             }
         }
-        if (obdState.scanInProgress) {
+        if (!connected) item {
+            Button(onClick = { navController.navigate(Screen.Diagnostics.route) }) { Text("Connect OBD-II") }
+        }
+        if (connected && obdState.scanInProgress) {
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         "${obdState.scanLabel ?: "Scan"}: ${obdState.scanProgress}%",
-                        color = Color(0xFFF5C451)
+                        color = palette.warning
                     )
                     TextButton(onClick = {
                         context.startService(
@@ -167,45 +212,39 @@ fun VehicleHealthScreen(navController: NavController) {
         }
         item {
             EvidenceCard(
-                title = "Coolant temperature",
-                detail = if (coolantFresh) "${latestCoolant!!.reading.value.toInt()} °C • fresh ECU PID 0105"
-                else "Unavailable or stale • no current condition inferred"
+                title = "Scanned fault codes",
+                detail = faultLines(dtcScans) { scanTimestamp(it).removeSuffix(" · ") }
             )
         }
         item {
-            EvidenceCard(
-                title = "Diagnostic scan",
-                detail = when {
-                    latestDtcScans.isEmpty() -> "Not scanned"
-                    latestDtcScans.size < 3 -> "Partial coverage: ${latestDtcScans.size}/3 DTC services have saved results"
-                    latestDtcScans.any { !it.successful } -> "Incomplete: one or more DTC services failed; empty results are not treated as clear"
-                    latestDtcScans.all { it.resultSummary == "No codes reported" } -> "All three saved DTC services reported no codes"
-                    else -> latestDtcScans.filter { it.successful && it.resultSummary != "No codes reported" }
-                        .joinToString(" • ") { "${it.mode}: ${it.resultSummary}" }
-                }
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { navController.navigate(Screen.Trips.route) }) { Text("Trip history") }
+                TextButton(onClick = { navController.navigate(Screen.Settings.route) }) { Text("Maintenance") }
+            }
         }
         item {
             EvidenceCard(
                 title = "Deep scan evidence",
                 detail = if (latestDeepEvidence.isEmpty()) "Not scanned"
                 else latestDeepEvidence.joinToString(" • ") {
-                    "${it.mode}: ${if (it.successful) it.resultSummary else "unavailable"}"
+                    "${it.mode} · ${scanTimestamp(it.scannedAtUtc)}${if (it.successful) it.resultSummary else "unavailable"}"
                 }
             )
         }
         item {
-            Text("Historical abnormalities", color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOfNotNull("All", "Active", "Resolved").plus(
-                    buildList {
-                        if (recentSessionIds.isNotEmpty()) add("Latest drive")
-                        if (recentSessionIds.size > 1) add("Previous drive")
-                    }
-                ).forEach { filter ->
-                    TextButton(onClick = { abnormalityFilter = filter }) {
-                        Text(filter, color = if (abnormalityFilter == filter) Electric else MutedText)
-                    }
+            Text("Historical abnormalities", color = palette.text, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                maxItemsInEachRow = 3,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                historyFilters.forEach { filter ->
+                    FilterChip(
+                        selected = abnormalityFilter == filter,
+                        onClick = { selectedFilter = filter },
+                        label = { Text(filter) }
+                    )
                 }
             }
         }
@@ -233,20 +272,23 @@ fun VehicleHealthScreen(navController: NavController) {
             }
         }
         item {
-            Text("Current supported evidence", color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text("Current supported evidence", color = palette.text, fontWeight = FontWeight.Bold, fontSize = 18.sp)
         }
         val groups = obdState.readings.values
             .filter { obdState.connectionState == ConnectionState.ECU_CONNECTED }
+            .filter { it.reading.pid != "0105" }
             .groupBy { sensorGroup(it.reading.pid) }
         listOf("Engine & cooling", "Fuel & combustion", "Intake & emissions", "Electrical", "Other supported data")
             .forEach { group ->
-                val readings = groups[group].orEmpty().distinctBy { it.reading.pid }
+                val readings = groups[group].orEmpty().distinctBy { it.reading.name }
                 if (readings.isNotEmpty()) {
                     item { Text(group, color = Electric, fontWeight = FontWeight.SemiBold) }
-                    items(readings, key = { "health-${group}-${it.reading.pid}" }) { reading ->
+                    items(readings, key = { "health-${group}-${it.reading.name}" }) { reading ->
                         EvidenceCard(
                             title = reading.reading.name,
-                            detail = "${reading.reading.value} ${reading.reading.unit} • ECU PID ${reading.reading.pid} • " +
+                            detail = (if (reading.reading.pid == "0103") com.autodiagi.vehiclemonitor.obd.SensorDecoder.fuelStatus(reading.reading.value.toInt())
+                                else if (reading.reading.unit == "readiness") readinessText(reading.reading.value)
+                                else "%.2f %s".format(reading.reading.value, reading.reading.unit)) + " • ECU PID ${reading.reading.pid} • " +
                                 "${if (SystemClock.elapsedRealtime() - reading.elapsedRealtimeMillis in 0..10_000L) "fresh" else "stale"} • ${reading.quality}",
                             onClick = { navController.navigate("telemetry/pid/${reading.reading.pid}") }
                         )
@@ -254,7 +296,7 @@ fun VehicleHealthScreen(navController: NavController) {
                 }
             }
         item {
-            Text("Open local alerts: ${alerts.size}", color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold)
+            Text("Open local alerts: ${alerts.size}", color = palette.text, fontWeight = FontWeight.Bold)
         }
         if (alerts.isEmpty()) {
             item { Text("No unresolved alerts are stored for this vehicle.", color = MutedText) }
@@ -263,7 +305,7 @@ fun VehicleHealthScreen(navController: NavController) {
             val alert = alerts[index]
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(12.dp)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("${alert.severity}: ${alert.title}", color = Color(0xFFF1F6FA), fontWeight = FontWeight.Medium)
+                    Text("${alert.severity}: ${alert.title}", color = palette.text, fontWeight = FontWeight.Medium)
                     Text(alert.detail, color = MutedText, fontSize = 13.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = {
@@ -318,8 +360,12 @@ private fun EvidenceCard(title: String, detail: String, onClick: (() -> Unit)? =
         shape = RoundedCornerShape(12.dp)
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(title, color = Color(0xFFF1F6FA), fontWeight = FontWeight.Medium)
+            Text(title, color = palette.text, fontWeight = FontWeight.Medium)
             Text(detail, color = MutedText, fontSize = 13.sp)
         }
     }
 }
+
+private fun scanTimestamp(timestamp: Long?): String = timestamp?.let {
+    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)) + " · "
+}.orEmpty()

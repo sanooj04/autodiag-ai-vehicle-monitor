@@ -51,7 +51,7 @@ class ObdParsingTest {
         assertTrue((empty as DiagnosticScanResult.Success).codes.isEmpty())
 
         val codes = DiagnosticParser.parse(
-            "7E8 03 43 01 33\r7E9 03 43 51 55",
+            "7E8 04 43 01 01 33\r7E9 04 43 01 51 55",
             DiagnosticMode.STORED
         ) as DiagnosticScanResult.Success
         assertEquals(listOf("P0133", "C1155"), codes.codes.map { it.code })

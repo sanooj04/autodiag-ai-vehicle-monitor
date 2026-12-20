@@ -3,6 +3,14 @@ package com.autodiagi.vehiclemonitor.ui.screens
 import com.autodiagi.vehiclemonitor.ui.*
 
 import android.content.Context
+import com.autodiagi.vehiclemonitor.data.RecordingEvidence
+import com.autodiagi.vehiclemonitor.obd.SensorDecoder
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flowOn
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import com.autodiagi.vehiclemonitor.analysis.*
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -69,11 +77,14 @@ import kotlin.math.ceil
 
 private data class SessionDetailMetrics(
     val sourceSampleCount: Int,
+    val mileage: TripEconomy?,
     val summaries: List<TelemetryPidSummary>,
-    val performance: SessionPerformance
+    val performance: SessionPerformance,
+    val sections: Map<String,String>
 )
 
 private data class TelemetryChartData(
+    val breaks: Set<Long>,
     val allSamples: List<TelemetrySampleEntity>,
     val drawSamples: List<TelemetrySampleEntity>,
     val minimum: Double?,
@@ -82,129 +93,41 @@ private data class TelemetryChartData(
 )
 
 @Composable
-fun TripHistoryScreen() {
+internal fun SessionDetailDialog(session: RecordingSessionEntity, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val database = remember(context) { AppDatabase.getDatabase(context) }
-    val sessions by database.recordingSessionDao().getAllSessions().collectAsState(emptyList())
-    val profiles by database.vehicleDao().getAllVehicleProfiles().collectAsState(emptyList())
-    var selectedSession by remember { mutableStateOf<RecordingSessionEntity?>(null) }
-    var sessionPerformance by remember { mutableStateOf<Map<Long, SessionPerformance>>(emptyMap()) }
-    LaunchedEffect(sessions) {
-        val completed = sessions.filter { it.status == "completed" }.take(10)
-        sessionPerformance = withContext(Dispatchers.IO) {
-            completed.associate { session ->
-                session.id to SessionPerformanceCalculator.calculate(
-                    database.telemetryDao().getSamplesForSessionLimited(session.id, 10_000)
-                )
-            }
-        }
+    val samples by remember(session.id) { database.telemetryDao().getSamplesForSession(session.id)
+        .map { correctedSamples(it) }.flowOn(Dispatchers.Default) }.collectAsState(emptyList())
+    val evidence by reportState<List<RecordingEvidence>?>(null, session.id) {
+        database.telemetryDao().sessionEvidence(session.id)
     }
-    val bestZeroToSixty = sessionPerformance.values.mapNotNull { it.zeroTo60Seconds }.minOrNull()
-    val peakRecordedRpm = sessionPerformance.values.mapNotNull { it.peakRpm }.maxOrNull()
-    val peakRecordedLoad = sessionPerformance.values.mapNotNull { it.peakLoadPercent }.maxOrNull()
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().background(Night).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            Text("Recorded Sessions", color = Color(0xFFF1F6FA), fontSize = 23.sp, fontWeight = FontWeight.Bold)
-            Text(
-                "Only ECU-backed sessions are listed. Stationary engine-on sessions can have 0 km; unknown fuel or distance remains unavailable.",
-                color = MutedText,
-                modifier = Modifier.padding(top = 5.dp)
-            )
-        }
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp)) {
-                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Measured performance • last ${sessionPerformance.size} completed sessions", color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold)
-                    Text(
-                        "0–60 km/h ${bestZeroToSixty?.let { "%.2f s (best measured)".format(Locale.getDefault(), it) } ?: "Unavailable"}",
-                        color = MutedText
-                    )
-                    Text(
-                        "Peak recorded RPM ${peakRecordedRpm?.toInt()?.toString() ?: "Unavailable"} • Peak load ${peakRecordedLoad?.let { "%.1f%%".format(Locale.getDefault(), it) } ?: "Unavailable"}",
-                        color = MutedText,
-                        fontSize = 12.sp
-                    )
-                    Text("Only completed sessions with contiguous valid speed samples qualify; no benchmark values are seeded.", color = MutedText, fontSize = 11.sp)
-                }
-            }
-        }
-        if (sessions.isEmpty()) {
-            item {
-                EmptyStateCard(
-                    title = "No recorded sessions",
-                    detail = "A session is saved after sustained, verified engine RPM. No sample trips are included."
-                )
-            }
-        }
-        items(sessions, key = { it.id }) { session ->
-            SessionCard(
-                session = session,
-                vehicleName = profiles.firstOrNull { it.id == session.vehicleId }
-                    ?.let { "${it.make} ${it.model}".trim() } ?: "Vehicle not identified",
-                onClick = { selectedSession = session }
-            )
-        }
-    }
-
-    selectedSession?.let { session ->
-        SessionDetailDialog(
-            session = session,
-            onDismiss = { selectedSession = null }
-        )
-    }
-}
-
-@Composable
-private fun SessionCard(session: RecordingSessionEntity, vehicleName: String, onClick: () -> Unit) {
-    val distance = session.distanceKm?.let { String.format(Locale.getDefault(), "%.2f km", it) } ?: "Unavailable"
-    val fuel = session.fuelConsumedLiters?.let { String.format(Locale.getDefault(), "%.2f L", it) } ?: "Unavailable"
-    val economy = if (session.distanceKm != null && session.fuelConsumedLiters != null && session.fuelConsumedLiters > 0.0) {
-        String.format(Locale.getDefault(), "%.1f km/L", session.distanceKm / session.fuelConsumedLiters)
-    } else {
-        "Unavailable"
-    }
-    Card(
-        colors = CardDefaults.cardColors(containerColor = Panel),
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(session.startTimeUtc)), color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold)
-            Text(vehicleName, color = MutedText, fontSize = 12.sp)
-            Text("${session.status.replaceFirstChar { it.uppercase() }} • ${session.durationMillis / 60_000} min", color = MutedText)
-            Text("Distance: $distance • Fuel: $fuel • Economy: $economy", color = MutedText, fontSize = 12.sp)
-            Text("Tap to inspect actual samples", color = Electric, fontSize = 12.sp)
-        }
-    }
-}
-
-@Composable
-private fun SessionDetailDialog(session: RecordingSessionEntity, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    val database = remember(context) { AppDatabase.getDatabase(context) }
-    val samples by database.telemetryDao().getSamplesForSession(session.id).collectAsState(emptyList())
     val scope = rememberCoroutineScope()
     var exportMessage by remember { mutableStateOf<String?>(null) }
     var csvReport by remember { mutableStateOf<CsvAnalysisReport?>(null) }
     var csvImportMessage by remember { mutableStateOf<String?>(null) }
-    var selectedChartPid by remember { mutableStateOf("010C") }
-    var selectedRangeMillis by remember { mutableStateOf(60_000L) }
+    var selectedChartName by remember { mutableStateOf("") }
+    var selectedRangeMillis by remember { mutableStateOf(Long.MAX_VALUE) }
     var sessionMetrics by remember(session.id) { mutableStateOf<SessionDetailMetrics?>(null) }
-    LaunchedEffect(samples) {
+    LaunchedEffect(samples, evidence) {
         sessionMetrics = withContext(Dispatchers.Default) {
+            val stats = TelemetrySummaryCalculator.summarize(samples)
             SessionDetailMetrics(
                 sourceSampleCount = samples.size,
-                summaries = TelemetrySummaryCalculator.summarize(samples),
+                mileage = matchedEconomy(samples, session.durationMillis, allowPartial = true),
+                summaries = stats,
+                sections = com.autodiagi.vehiclemonitor.analysis.qualityReport(samples, evidence.orEmpty(), session.durationMillis, stats),
                 performance = SessionPerformanceCalculator.calculate(samples)
             )
         }
     }
     val metricsReady = sessionMetrics?.sourceSampleCount == samples.size
     val summaries = if (metricsReady) sessionMetrics?.summaries.orEmpty() else emptyList()
+    LaunchedEffect(summaries) {
+        if (summaries.isNotEmpty() && summaries.none { it.name == selectedChartName }) {
+            selectedChartName = (summaries.find { it.pid == "010C" } ?: summaries.first()).name
+        }
+    }
+    val reportText = sessionMetrics?.sections?.entries?.joinToString("\n") { "${it.key}\n${it.value}" }
     val performance = sessionMetrics?.performance.takeIf { metricsReady }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -239,9 +162,9 @@ private fun SessionDetailDialog(session: RecordingSessionEntity, onDismiss: () -
             scope.launch {
                 try {
                     val records = withContext(Dispatchers.IO) {
-                        database.telemetryDao().getSamplesForSession(session.id).first()
+                        correctedSamples(database.telemetryDao().getSamplesForSessionOnce(session.id))
                     }
-                    withContext(Dispatchers.IO) { writeCsv(context, uri, records) }
+                    withContext(Dispatchers.IO) { writeCsv(context, uri, records, database.telemetryDao().sessionEvidence(session.id)) }
                     exportMessage = "CSV saved with ${records.size} recorded samples"
                 } catch (exception: Exception) {
                     exportMessage = exception.message ?: "CSV export failed"
@@ -250,49 +173,74 @@ private fun SessionDetailDialog(session: RecordingSessionEntity, onDismiss: () -
         }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(onDismissRequest = onDismiss, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         Card(
-            modifier = Modifier.fillMaxWidth().heightIn(max = 650.dp),
+            modifier = Modifier.fillMaxSize(),
             colors = CardDefaults.cardColors(containerColor = Night),
             shape = RoundedCornerShape(18.dp)
         ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Session report", color = Color(0xFFF1F6FA), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Trip #${session.id}", color = palette.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    TextButton(onClick = onDismiss) { Text("Close") }
+                }
+                evidence?.let { rows ->
+                    val version = rows.firstOrNull { it.command == "APP" }?.summary
+                    Text(version?.let { "Recorded with AutoDiag $it" } ?: "Earlier recording · version unknown",
+                        color = MutedText, fontSize = 12.sp)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(enabled = samples.isNotEmpty(), onClick = { exportLauncher.launch("autodiag-session-${session.id}.csv") }) {
+                        Text("Export raw CSV")
+                    }
+                    ShareReport(session, summaries, reportText, samples, evidence.orEmpty())
+                }
+                exportMessage?.let { Text(it, color = Electric) }
                 Text(
                     "${session.status} • ${DateFormat.getDateTimeInstance().format(Date(session.startTimeUtc))}",
                     color = MutedText
                 )
+                if (metricsReady && evidence != null) {
+                    sessionMetrics?.sections?.forEach { (heading, body) ->
+                        Text(heading, color = Electric, fontWeight = FontWeight.Bold)
+                        Text(body.trim(), color = MutedText, fontSize = 13.sp)
+                    }
+                }
                 Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
                     Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Measured session benchmarks", color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        sessionMetrics?.mileage?.let { economy ->
+                            Text("Economy · ${economy.label()}" + (economy.partialPercent?.let { " ($it% coverage)" } ?: ""),
+                                color = Electric, fontSize = 13.sp)
+                        }
+                        Text("Measured session benchmarks", color = palette.text, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         Text(
-                            "0–60 ${performance?.zeroTo60Seconds?.let { "%.2f s".format(Locale.getDefault(), it) } ?: "unavailable"} • " +
-                                "0–100 ${performance?.zeroTo100Seconds?.let { "%.2f s".format(Locale.getDefault(), it) } ?: "unavailable"}",
+                            "0–60 km/h ${performance?.zeroTo60Seconds?.let { "%.2f s".format(Locale.getDefault(), it) } ?: "unavailable"} • " +
+                                "0–100 km/h ${performance?.zeroTo100Seconds?.let { "%.2f s".format(Locale.getDefault(), it) } ?: "unavailable"}",
                             color = MutedText,
                             fontSize = 12.sp
                         )
                         Text(
-                            "40–80 ${performance?.fortyToEightySeconds?.let { "%.2f s".format(Locale.getDefault(), it) } ?: "unavailable"} • " +
-                                "80–120 ${performance?.eightyToOneHundredTwentySeconds?.let { "%.2f s".format(Locale.getDefault(), it) } ?: "unavailable"} • " +
+                            "40–80 km/h ${performance?.fortyToEightySeconds?.let { "%.2f s".format(Locale.getDefault(), it) } ?: "unavailable"} • " +
+                                "80–120 km/h ${performance?.eightyToOneHundredTwentySeconds?.let { "%.2f s".format(Locale.getDefault(), it) } ?: "unavailable"} • " +
                                 "max speed ${performance?.maximumSpeedKmh?.let { "%.1f km/h".format(Locale.getDefault(), it) } ?: "unavailable"}",
                             color = MutedText,
                             fontSize = 12.sp
                         )
                         Text(
-                            "Avg speed ${performance?.averageSpeedKmh?.let { "%.1f km/h".format(Locale.getDefault(), it) } ?: "unavailable"} • " +
-                                "RPM peak/mean ${performance?.peakRpm?.toInt() ?: "unavailable"}/${performance?.averageRpm?.toInt() ?: "unavailable"}",
+                            "Covered-time mean speed ${performance?.averageSpeedKmh?.let { "%.1f km/h".format(Locale.getDefault(), it) } ?: "unavailable"} • " +
+                                "RPM peak/time mean ${performance?.peakRpm?.toInt() ?: "unavailable"}/${performance?.averageRpm?.toInt() ?: "unavailable"}",
                             color = MutedText,
                             fontSize = 12.sp
                         )
                         Text(
-                            "Coolant min/mean/max ${performance?.minimumCoolantC?.toInt() ?: "—"}/" +
+                            "Coolant min/time mean/max ${performance?.minimumCoolantC?.toInt() ?: "—"}/" +
                                 "${performance?.meanCoolantC?.toInt() ?: "—"}/${performance?.maximumCoolantC?.toInt() ?: "—"} °C • " +
                                 "module voltage ${performance?.minimumVoltageV?.fmt() ?: "—"}–${performance?.maximumVoltageV?.fmt() ?: "—"} V",
                             color = MutedText,
                             fontSize = 12.sp
                         )
                         Text(
-                            "Measured idle ${performance?.idleDurationSeconds?.let { "%.0f s".format(Locale.getDefault(), it) } ?: "unavailable"} • " +
+                            "Stationary with flow coverage ${performance?.idleDurationSeconds?.let { "%.0f s".format(Locale.getDefault(), it) } ?: "unavailable"} • " +
                                 "idle fuel ${performance?.idleFuelLiters?.let { "%.3f L".format(Locale.getDefault(), it) } ?: "unavailable"}",
                             color = MutedText,
                             fontSize = 12.sp
@@ -304,52 +252,31 @@ private fun SessionDetailDialog(session: RecordingSessionEntity, onDismiss: () -
                         )
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf("010C" to "RPM", "010D" to "Speed", "0105" to "Coolant", "0142" to "Voltage").forEach { (pid, label) ->
-                        TextButton(onClick = { selectedChartPid = pid }) { Text(label) }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    summaries.map { it.name }.forEach { label ->
+                        TextButton(onClick = { selectedChartName = label }) { Text(label, color = if (label == selectedChartName) Electric else MutedText) }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     listOf(30_000L to "30s", 60_000L to "60s", 300_000L to "5m", Long.MAX_VALUE to "Session")
                         .forEach { (range, label) ->
-                            TextButton(onClick = { selectedRangeMillis = range }) { Text(label) }
+                            TextButton(onClick = { selectedRangeMillis = range }) { Text(label, color = if (range == selectedRangeMillis) Electric else MutedText) }
                         }
                 }
-                TelemetryTimeSeriesChart(
-                    samples = samples,
-                    pid = selectedChartPid,
-                    rangeMillis = selectedRangeMillis
-                )
-                Text(
-                    "Elapsed ${session.durationMillis / 1000}s • Distance ${session.distanceKm?.let { "%.2f km".format(Locale.getDefault(), it) } ?: "unavailable"} • Fuel ${session.fuelConsumedLiters?.let { "%.2f L".format(Locale.getDefault(), it) } ?: "unavailable"}",
-                    color = MutedText,
-                    fontSize = 12.sp
-                )
-                Text(
-                    "Samples: ${samples.size} • Distance coverage: ${session.distanceCoverageSeconds.toInt()}s • Fuel coverage: ${session.fuelCoverageSeconds.toInt()}s",
-                    color = MutedText,
-                    fontSize = 12.sp
-                )
-                Text(
-                    "Session fuel totals use directly measured ECU fuel-rate PID 015E only; live MAF estimates are not mixed into trip totals.",
-                    color = MutedText,
-                    fontSize = 11.sp
-                )
+                summaries.firstOrNull { it.name == selectedChartName }?.let { selected ->
+                    val series = remember(samples, selected) { samples.filter { it.name == selected.name } }
+                    TelemetryTimeSeriesChart(series, selected.pid, selectedRangeMillis)
+                }
                 if (summaries.isEmpty()) {
-                    Text("No valid samples were recorded; this session has no successful telemetry report.", color = Color(0xFFE6B459))
+                    Text("No valid samples were recorded; this session has no successful telemetry report.", color = palette.warning)
                 } else {
-                    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(summaries, key = { it.pid + it.name }) { summary ->
-                            PidSummaryCard(summary)
-                        }
-                    }
+                    summaries.forEach { PidSummaryCard(it) }
                 }
-                exportMessage?.let { Text(it, color = MutedText, fontSize = 12.sp) }
                 csvImportMessage?.let { Text(it, color = MutedText, fontSize = 12.sp) }
                 csvReport?.let { report ->
                     Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
                         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Offline CSV analysis", color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold)
+                            Text("Offline CSV analysis", color = palette.text, fontWeight = FontWeight.Bold)
                             Text(
                                 "${report.rowsAccepted} accepted • ${report.rowsRejected} rejected • ${report.duplicateRows} duplicates",
                                 color = MutedText,
@@ -367,8 +294,9 @@ private fun SessionDetailDialog(session: RecordingSessionEntity, onDismiss: () -
                                 color = MutedText,
                                 fontSize = 11.sp
                             )
-                            report.summaries.take(12).forEach { summary ->
-                                Text(
+                            report.diagnostics.forEach { Text(it, color = MutedText, fontSize = 12.sp) }
+                            report.summaries.forEach { summary ->
+                                if (summary.pid == "0103") Text("${summary.name} · ${summary.sampleCount} status samples", color = MutedText) else Text(
                                     "${summary.name}: min ${summary.minimum.fmt()} • mean ${summary.mean.fmt()} • max ${summary.maximum.fmt()} ${summary.unit} " +
                                         "(n=${summary.sampleCount}, ${summary.measuredRateHz?.fmt() ?: "rate unavailable"} Hz, ${summary.coverageSeconds.fmt()}s coverage)",
                                     color = MutedText,
@@ -378,16 +306,13 @@ private fun SessionDetailDialog(session: RecordingSessionEntity, onDismiss: () -
                             Text(
                                 if (report.missingPids.isEmpty()) "Expected core PIDs were present in the import."
                                 else "Not present in import: ${report.missingPids.joinToString()}",
-                                color = Color(0xFFE6B459),
+                                color = palette.warning,
                                 fontSize = 11.sp
                             )
-                            report.warnings.forEach { Text(it, color = Color(0xFFE6B459), fontSize = 11.sp) }
-                            Text("Analysis is deterministic and offline. External AI interpretation is not configured.", color = MutedText, fontSize = 11.sp)
+                            report.warnings.forEach { Text(it, color = palette.warning, fontSize = 11.sp) }
+                            Text("Analysis is deterministic and offline. ", color = MutedText, fontSize = 11.sp)
                         }
                     }
-                }
-                Button(onClick = { exportLauncher.launch("autodiag-session-${session.id}.csv") }) {
-                    Text("Export actual samples as CSV")
                 }
                 OutlinedButton(onClick = { importLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "application/vnd.ms-excel")) }) {
                     Text("Import and analyze CSV offline")
@@ -402,14 +327,18 @@ private fun SessionDetailDialog(session: RecordingSessionEntity, onDismiss: () -
 private fun PidSummaryCard(summary: TelemetryPidSummary) {
     Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
         Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("${summary.name} • PID ${summary.pid}", color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text("${summary.name} • PID ${summary.pid}", color = palette.text, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            if (summary.statusSummary != null) {
+                Text(summary.statusSummary, color = MutedText)
+                return@Column
+            }
             Text(
                 "n=${summary.sampleCount} • min ${summary.minimum.fmt()} • max ${summary.maximum.fmt()} • median ${summary.median.fmt()} ${summary.unit}",
                 color = MutedText,
                 fontSize = 11.sp
             )
             Text(
-                "Mean ${summary.mean.fmt()} • SD ${summary.standardDeviation.fmt()} • rate ${summary.measuredRateHz?.fmt() ?: "unmeasurable"} Hz • span ${summary.coveredSeconds.fmt()}s",
+                "Sample mean ${summary.mean.fmt()} • SD ${summary.standardDeviation.fmt()} • rate ${summary.measuredRateHz?.fmt() ?: "unmeasurable"} Hz • span ${summary.coveredSeconds.fmt()}s",
                 color = MutedText,
                 fontSize = 11.sp
             )
@@ -427,7 +356,7 @@ fun TelemetryTimeSeriesChart(
     LaunchedEffect(samples, pid, rangeMillis) {
         chartData = withContext(Dispatchers.Default) {
             val valid = samples.asSequence()
-                .filter { it.pid == pid && it.quality == "valid" && it.value.isFinite() }
+                .filter { it.pid == pid && (it.quality == "valid" || pid == "EST-FUEL" && it.quality == "estimated_assumption") && it.value.isFinite() }
                 .sortedBy { it.elapsedRealtimeMillis }
                 .toList()
             val end = valid.lastOrNull()?.elapsedRealtimeMillis ?: Long.MIN_VALUE
@@ -437,6 +366,7 @@ fun TelemetryTimeSeriesChart(
             TelemetryChartData(
                 allSamples = allSeries,
                 drawSamples = downsample(allSeries),
+                breaks = gapMarkers(allSeries),
                 minimum = allSeries.minOfOrNull { it.value },
                 mean = allSeries.takeIf { it.isNotEmpty() }?.map { it.value }?.average(),
                 maximum = allSeries.maxOfOrNull { it.value }
@@ -449,11 +379,19 @@ fun TelemetryTimeSeriesChart(
     val unit = series.firstOrNull()?.unit.orEmpty()
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
-            if (allSeries.size >= 2) "Recorded $pid • ${allSeries.size} valid points • $unit"
+            if (pid == "0103") "Fuel system states · ${allSeries.size} samples"
+            else if (allSeries.size >= 2) "Recorded $pid • ${allSeries.size} valid points • $unit"
             else "No graph: fewer than two valid recorded samples for PID $pid",
             color = MutedText,
             fontSize = 11.sp
         )
+        if (pid == "0103") {
+            val counts = remember(allSeries) { allSeries.groupingBy { it.value.toInt() }.eachCount() }
+            counts.forEach { (code, n) ->
+                Text("${SensorDecoder.fuelStatus(code)} · $n", color = MutedText, fontSize = 12.sp)
+            }
+            return@Column
+        }
         chartData?.let { data ->
             if (data.minimum != null && data.mean != null && data.maximum != null) {
                 Text(
@@ -470,15 +408,16 @@ fun TelemetryTimeSeriesChart(
                 fontSize = 11.sp
             )
         }
-        Canvas(
-            Modifier.fillMaxWidth().height(130.dp).pointerInput(series) {
+        val plot = palette
+        if (series.size >= 2) Canvas(
+            Modifier.fillMaxWidth().height(145.dp).pointerInput(series) {
                 val canvasWidth = size.width.toFloat()
                 detectTapGestures { point ->
                     if (canvasWidth > 0f && series.isNotEmpty()) {
                         val firstTime = series.first().elapsedRealtimeMillis
                         val lastTime = series.last().elapsedRealtimeMillis
                         val targetTime = firstTime + ((point.x / canvasWidth).coerceIn(0f, 1f) * (lastTime - firstTime)).toLong()
-                        cursorSample = series.minByOrNull { abs(it.elapsedRealtimeMillis - targetTime) }
+                        cursorSample = allSeries.minByOrNull { abs(it.elapsedRealtimeMillis - targetTime) }
                     }
                 }
             }
@@ -490,58 +429,124 @@ fun TelemetryTimeSeriesChart(
             val maxValue = series.maxOf { it.value }
             val timeSpan = (maxTime - minTime).takeIf { it > 0.0 } ?: return@Canvas
             val valueSpan = (maxValue - minValue).takeIf { it > 0.0 } ?: 1.0
-            drawLine(Color(0xFF2C3A49), Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), 1.dp.toPx())
-            drawLine(Color(0xFF2C3A49), Offset(0f, 0f), Offset(0f, size.height), 1.dp.toPx())
-            series.zipWithNext().forEach { (first, second) ->
-                val gap = second.elapsedRealtimeMillis - first.elapsedRealtimeMillis
-                if (gap in 1..5_000L) {
-                    fun point(sample: TelemetrySampleEntity) = Offset(
-                        (((sample.elapsedRealtimeMillis - minTime) / timeSpan) * size.width).toFloat(),
-                        (size.height - ((sample.value - minValue) / valueSpan * size.height)).toFloat()
-                    )
-                    drawLine(Electric, point(first), point(second), strokeWidth = 2.dp.toPx())
+            drawLine(plot.edge, Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), 1.dp.toPx())
+            drawLine(plot.edge, Offset(0f, 0f), Offset(0f, size.height), 1.dp.toPx())
+            val breaks = chartData?.breaks.orEmpty()
+            fun point(sample: TelemetrySampleEntity) = Offset(
+                (((sample.elapsedRealtimeMillis - minTime) / timeSpan) * size.width).toFloat(),
+                if (minValue == maxValue) size.height / 2 else
+                    (size.height * (.94 - .88 * (sample.value - minValue) / valueSpan)).toFloat()
+            )
+            series.forEachIndexed { i, sample ->
+                val previous = series.getOrNull(i - 1)
+                if (previous == null || sample.id in breaks) {
+                    drawCircle(plot.accent, 2.dp.toPx(), point(sample))
+                } else {
+                    drawLine(plot.accent, point(previous), point(sample), strokeWidth = 2.dp.toPx())
                 }
+            }
+            cursorSample?.let {
+                val p = point(it)
+                drawLine(plot.muted, Offset(p.x, 0f), Offset(p.x, size.height), 1.dp.toPx())
+                drawCircle(plot.text, 4.dp.toPx(), p)
             }
         }
     }
 }
 
+private fun gapMarkers(samples: List<TelemetrySampleEntity>): Set<Long> =
+    samples.zipWithNext().mapNotNull { (a, b) ->
+        b.id.takeIf { b.elapsedRealtimeMillis - a.elapsedRealtimeMillis > 5000 }
+    }.toSet()
+
 private fun downsample(samples: List<TelemetrySampleEntity>, maximumPoints: Int = 1_000): List<TelemetrySampleEntity> {
     if (samples.size <= maximumPoints) return samples
     val bucketSize = ceil(samples.size.toDouble() / (maximumPoints / 2)).toInt()
-    return samples.chunked(bucketSize).flatMap { bucket ->
+    val breaks = gapMarkers(samples)
+    val boundaries = samples.filterIndexed { i, s -> i == 0 || i == samples.lastIndex ||
+        s.id in breaks || samples.getOrNull(i + 1)?.id in breaks }
+    return (boundaries + samples.chunked(bucketSize).flatMap { bucket ->
         listOfNotNull(
             bucket.minByOrNull { it.value },
             bucket.maxByOrNull { it.value }
         ).distinctBy { it.id }.sortedBy { it.elapsedRealtimeMillis }
-    }
+    }).distinctBy { it.id }.sortedBy { it.elapsedRealtimeMillis }
 }
 
-private suspend fun writeCsv(context: Context, uri: android.net.Uri, samples: List<TelemetrySampleEntity>) {
+internal fun writeCsv(context: Context, uri: android.net.Uri, samples: List<TelemetrySampleEntity>, evidence: List<RecordingEvidence>) {
     val output = context.contentResolver.openOutputStream(uri)
         ?: throw IOException("Could not open selected export destination")
-    output.bufferedWriter().use { writer ->
-        writer.appendLine("timestamp_utc,elapsed_realtime_ms,session_id,vehicle_id,pid,name,value,unit,quality,source,ecu_id,raw_response")
-        samples.forEach { sample ->
-            val fields = listOf(
-                sample.timestampUtc.toString(),
-                sample.elapsedRealtimeMillis.toString(),
-                sample.sessionId?.toString().orEmpty(),
-                sample.vehicleId.orEmpty(),
-                sample.pid,
-                sample.name,
-                sample.value.toString(),
-                sample.unit,
-                sample.quality,
-                sample.source,
-                sample.ecuId.orEmpty(),
-                sample.rawResponse
-            )
-            writer.appendLine(fields.joinToString(",") { csvField(it) })
-        }
-    }
+    output.bufferedWriter().use { writeRecordingCsv(it, samples, evidence) }
 }
 
-private fun csvField(value: String): String = "\"${value.replace("\"", "\"\"")}\""
-
 private fun Double.fmt(): String = String.format(Locale.getDefault(), "%.2f", this)
+
+internal fun TripEconomy.label() = "${kmPerLiter.fmt()} km/L" + (if (estimated) " est." else "") + (if (partialPercent != null) " partial" else "")
+
+@Composable
+private fun ShareReport(
+    session: RecordingSessionEntity, summaries: List<TelemetryPidSummary>, reportText: String?,
+    samples: List<TelemetrySampleEntity>, evidence: List<RecordingEvidence>
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var preview by remember { mutableStateOf<String?>(null) }
+    var attach by remember { mutableStateOf(false) }
+    var preparing by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    OutlinedButton(enabled = reportText != null && summaries.isNotEmpty(), onClick = {
+        attach = false
+        failure = null
+        preview = buildString {
+            appendLine("AutoDiag trip evidence")
+            appendLine(reportText)
+            summaries.forEach {
+                val detail = it.statusSummary ?: "min ${it.minimum.fmt()}, mean ${it.mean.fmt()}, max ${it.maximum.fmt()} ${it.unit}"
+                appendLine("${it.pid} ${it.name}: $detail (n=${it.sampleCount})")
+            }
+        }
+    }) { Text("Share report") }
+    preview?.let { prompt ->
+        AlertDialog(onDismissRequest = { if (!preparing) preview = null }, title = { Text("Share report") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Choose an app to share this summary. Its privacy terms apply. Review before sending.\n")
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(checked = attach, enabled = !preparing, onCheckedChange = { attach = it })
+                    Text("Attach full CSV · ${samples.size} samples")
+                }
+                if (attach) Text("Includes vehicle ID, timestamps, raw ECU replies and diagnostic results. Choose an app that accepts CSV files.", color = MutedText)
+                failure?.let { Text(it, color = palette.critical) }
+                Text(prompt)
+            } },
+            confirmButton = { TextButton(enabled = !preparing, onClick = {
+                preparing = true
+                scope.launch {
+                    try {
+                        val share = android.content.Intent(android.content.Intent.ACTION_SEND)
+                            .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, prompt)
+                        if (attach) {
+                            val uri = withContext(Dispatchers.IO) {
+                                val dir = java.io.File(context.cacheDir, "recording-exports").apply { mkdirs() }
+                                val file = java.io.File(dir, "autodiag-session-${session.id}.csv")
+                                file.bufferedWriter().use { writeRecordingCsv(it, samples, evidence) }
+                                androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.recordings", file)
+                            }
+                            share.type = "text/csv"
+                            share.putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                            share.clipData = android.content.ClipData.newRawUri("Recording", uri)
+                            share.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(android.content.Intent.createChooser(share, "Choose an app"))
+                        preview = null
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        failure = error.message ?: "Unable to prepare the recording"
+                    } finally {
+                        preparing = false
+                    }
+                }
+            }) { Text(if (preparing) "Preparing…" else "Choose app") } },
+            dismissButton = { TextButton(enabled = !preparing, onClick = { preview = null }) { Text("Cancel") } })
+    }
+}

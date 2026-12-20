@@ -28,6 +28,26 @@ class TripAccumulator(
     private var firstTimeMillis: Long? = null
     private var lastTimeMillis: Long? = null
 
+    private var speedTime: Long? = null
+    private var fuelTime: Long? = null
+
+    fun addTimed(start: Long, end: Long, speedAt: Long?, speed: Double?, fuelAt: Long?, fuel: Double?) {
+        if (firstTimeMillis == null) firstTimeMillis = start
+        lastTimeMillis = end
+        val ds = speedAt?.let { t -> speedTime?.let { t - it } }
+        val df = fuelAt?.let { t -> fuelTime?.let { t - it } }
+        if (ds != null && ds in 1..maximumIntegrationGapMillis && speed != null && previousSpeedKmh != null) {
+            distanceKm += (previousSpeedKmh!! + speed) * ds / 7200000.0
+            distanceCoverageSeconds += ds / 1000.0
+        }
+        if (df != null && df in 1..maximumIntegrationGapMillis && fuel != null && previousFuelRateLph != null) {
+            fuelLiters += (previousFuelRateLph!! + fuel) * df / 7200000.0
+            fuelCoverageSeconds += df / 1000.0
+        }
+        if (speedAt != null) { speedTime = speedAt; previousSpeedKmh = speed }
+        if (fuelAt != null) { fuelTime = fuelAt; previousFuelRateLph = fuel }
+    }
+
     fun add(elapsedRealtimeMillis: Long, speedKmh: Double?, fuelRateLph: Double?) {
         require(elapsedRealtimeMillis >= 0L)
         val speed = speedKmh?.takeIf { it.isFinite() && it >= 0.0 }

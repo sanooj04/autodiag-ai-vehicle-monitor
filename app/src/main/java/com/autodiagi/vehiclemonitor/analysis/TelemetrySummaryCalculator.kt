@@ -14,6 +14,7 @@ data class TelemetryPidSummary(
     val median: Double,
     val standardDeviation: Double,
     val measuredRateHz: Double?,
+    val statusSummary: String? = null,
     val coveredSeconds: Double
 )
 
@@ -22,8 +23,11 @@ object TelemetrySummaryCalculator {
         samples.asSequence()
             .filter { it.quality == "valid" && it.value.isFinite() }
             .groupBy { Triple(it.pid, it.name, it.unit) }
-            .map { (key, rows) ->
-                val ordered = rows.sortedBy { it.elapsedRealtimeMillis }
+            .mapNotNull { (key, rows) ->
+                val ordered = rows.groupBy { it.elapsedRealtimeMillis }.values.mapNotNull { group ->
+                    group.first().takeIf { row -> group.all { it.value == row.value } }
+                }.sortedBy { it.elapsedRealtimeMillis }
+                if (ordered.isEmpty()) return@mapNotNull null
                 val values = ordered.map { it.value }
                 val mean = values.average()
                 val variance = values.map { (it - mean) * (it - mean) }.average()
@@ -44,6 +48,11 @@ object TelemetrySummaryCalculator {
                     },
                     standardDeviation = sqrt(variance),
                     measuredRateHz = if (spanMillis > 0) (values.size - 1) * 1000.0 / spanMillis else null,
+                    statusSummary = if (key.first == "0103") values.groupingBy { it.toInt() }
+                        .eachCount().entries.joinToString { (code, n) ->
+                            "${com.autodiagi.vehiclemonitor.obd.SensorDecoder.fuelStatus(code)} ($n)"
+                        } else if (key.third == "readiness") "Latest snapshot · ${if (values.last() == 1.0) "complete" else "incomplete"} · n=${values.size}"
+                    else if (key.first in setOf("0141","0113")) "Snapshot · last ${values.last().toInt()} ${key.third} · n=${values.size}" else null,
                     coveredSeconds = coveredSeconds
                 )
             }

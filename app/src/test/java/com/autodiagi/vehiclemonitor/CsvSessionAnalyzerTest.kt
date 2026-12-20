@@ -47,8 +47,9 @@ class CsvSessionAnalyzerTest {
         assertEquals(2.0, report.timeSpanSeconds!!, 0.001)
         assertEquals(1.0, speed.measuredRateHz!!, 0.001)
         assertEquals(2.0, speed.coverageSeconds, 0.001)
-        assertEquals(1.0, report.idleDurationSeconds!!, 0.001)
-        assertEquals(1.5 / 3600.0, report.idleFuelLiters!!, 0.000001)
+        // The second sample is moving at 1 km/h. No stationary interval was observed.
+        org.junit.Assert.assertNull(report.idleDurationSeconds)
+        org.junit.Assert.assertNull(report.idleFuelLiters)
         assertEquals(1.0, report.speedFuelRateCorrelation!!, 0.001)
     }
 

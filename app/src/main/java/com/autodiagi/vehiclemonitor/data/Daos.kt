@@ -43,11 +43,19 @@ interface VehicleDao {
     @Query("SELECT * FROM vehicle_profile ORDER BY isSelected DESC, make, model")
     fun getAllVehicleProfiles(): Flow<List<VehicleProfileEntity>>
 
-    @Query("SELECT * FROM vehicle_profile WHERE vin = :vin LIMIT 1")
+    @Query("SELECT * FROM vehicle_profile WHERE vin = :vin COLLATE NOCASE LIMIT 1")
     suspend fun findByVin(vin: String): VehicleProfileEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveProfile(profile: VehicleProfileEntity)
+
+    @Transaction
+    suspend fun saveActiveProfile(profile: VehicleProfileEntity) {
+        val existing = profile.vin?.let { findByVin(it) }
+        require(existing == null || existing.id == profile.id) { "This VIN already belongs to another Garage vehicle." }
+        clearSelected()
+        saveProfile(profile.copy(isSelected = true))
+    }
 
     @Query("UPDATE vehicle_profile SET isSelected = 0")
     suspend fun clearSelected()
@@ -84,10 +92,33 @@ interface RecordingSessionDao {
 
     @Query("UPDATE recording_sessions SET status = 'interrupted', endTimeUtc = :endedAtUtc WHERE status = 'recording'")
     suspend fun markOpenSessionsInterrupted(endedAtUtc: Long)
+
+    @Query("""UPDATE recording_sessions SET status = 'completed', endTimeUtc = :endedAtUtc
+        WHERE id = :id AND status = 'recording'
+        AND EXISTS (SELECT 1 FROM telemetry_samples WHERE sessionId = :id AND quality = 'valid')""")
+    suspend fun finishOnDisconnect(id: Long, endedAtUtc: Long)
 }
 
 @Dao
 interface TelemetryDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveEvidence(row: RecordingEvidence)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveRawReplies(rows: List<RecordingEvidence>)
+
+    @Query("SELECT * FROM recording_evidence WHERE sessionId = :id ORDER BY elapsedRealtimeMillis, command")
+    suspend fun sessionEvidence(id: Long): List<RecordingEvidence>
+
+    @Query("SELECT * FROM recording_evidence WHERE sessionId = :id AND command NOT LIKE 'raw/%' AND command NOT LIKE 'request/%' ORDER BY elapsedRealtimeMillis, command")
+    fun observeSessionEvidence(id: Long): Flow<List<RecordingEvidence>>
+
+    @Query("SELECT * FROM telemetry_samples WHERE sessionId = :id AND pid IN ('010D','015E','EST-FUEL','010C','0104') ORDER BY elapsedRealtimeMillis, id")
+    suspend fun performanceSamples(id: Long): List<TelemetrySampleEntity>
+
+    @Query("SELECT * FROM telemetry_samples WHERE sessionId = :id AND pid IN ('010D','015E','EST-FUEL') ORDER BY elapsedRealtimeMillis, id")
+    suspend fun benchmarkSamples(id: Long): List<TelemetrySampleEntity>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertSamples(samples: List<TelemetrySampleEntity>)
 
@@ -109,30 +140,11 @@ interface TelemetryDao {
     @Query("SELECT * FROM telemetry_samples WHERE sessionId = :sessionId ORDER BY timestampUtc DESC, id DESC LIMIT 1")
     suspend fun getLatestSample(sessionId: Long): TelemetrySampleEntity?
 
-    @Query(
-        """SELECT rpm.value FROM telemetry_samples AS rpm
-        INNER JOIN telemetry_samples AS speed ON speed.sessionId = rpm.sessionId
-            AND speed.elapsedRealtimeMillis = rpm.elapsedRealtimeMillis AND speed.pid = '010D'
-        INNER JOIN telemetry_samples AS coolant ON coolant.sessionId = rpm.sessionId
-            AND coolant.elapsedRealtimeMillis = rpm.elapsedRealtimeMillis AND coolant.pid = '0105'
-        WHERE rpm.vehicleId = :vehicleId AND rpm.pid = '010C' AND rpm.quality = 'valid'
-            AND speed.quality = 'valid' AND coolant.quality = 'valid'
-            AND speed.value = 0 AND coolant.value >= 70 AND coolant.value <= 105
-        ORDER BY rpm.timestampUtc DESC LIMIT 2000"""
-    )
-    fun getWarmIdleRpmSamples(vehicleId: String): Flow<List<Double>>
-
-    @Query(
-        """SELECT COUNT(DISTINCT rpm.sessionId) FROM telemetry_samples AS rpm
-        INNER JOIN telemetry_samples AS speed ON speed.sessionId = rpm.sessionId
-            AND speed.elapsedRealtimeMillis = rpm.elapsedRealtimeMillis AND speed.pid = '010D'
-        INNER JOIN telemetry_samples AS coolant ON coolant.sessionId = rpm.sessionId
-            AND coolant.elapsedRealtimeMillis = rpm.elapsedRealtimeMillis AND coolant.pid = '0105'
-        WHERE rpm.vehicleId = :vehicleId AND rpm.pid = '010C' AND rpm.quality = 'valid'
-            AND speed.quality = 'valid' AND coolant.quality = 'valid'
-            AND speed.value = 0 AND coolant.value >= 70 AND coolant.value <= 105"""
-    )
-    fun getWarmIdleSessionCount(vehicleId: String): Flow<Int>
+    @Query("""SELECT pid, value, elapsedRealtimeMillis FROM telemetry_samples
+        WHERE sessionId = :sessionId AND vehicleId = :vehicleId
+        AND pid IN ('010C','010D','0105') AND quality = 'valid'
+        ORDER BY elapsedRealtimeMillis, CASE pid WHEN '010C' THEN 0 ELSE 1 END, id""")
+    suspend fun healthPoints(sessionId: Long, vehicleId: String): List<com.autodiagi.vehiclemonitor.analysis.HealthPoint>
 
     @Query("DELETE FROM telemetry_samples WHERE timestampUtc < :beforeUtc")
     suspend fun deleteOlderThan(beforeUtc: Long): Int

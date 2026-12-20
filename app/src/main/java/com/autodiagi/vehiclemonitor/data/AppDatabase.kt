@@ -15,6 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BaselineEntity::class,
         MaintenanceEntity::class,
         RecordingSessionEntity::class,
+        RecordingEvidence::class,
         TelemetrySampleEntity::class,
         DiagnosticScanEntity::class,
         MaintenanceScheduleEntity::class,
@@ -22,7 +23,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         VehicleServiceEventEntity::class,
         VehicleAbnormalityEventEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -192,6 +193,16 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE IF NOT EXISTS recording_evidence (
+                    sessionId INTEGER NOT NULL, command TEXT NOT NULL,
+                    timestampUtc INTEGER NOT NULL, elapsedRealtimeMillis INTEGER NOT NULL,
+                    successful INTEGER NOT NULL, summary TEXT NOT NULL, rawResponse TEXT NOT NULL,
+                    PRIMARY KEY(sessionId, command))""")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -201,7 +212,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "autodiag_database"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
                 INSTANCE = instance
                 instance
             }

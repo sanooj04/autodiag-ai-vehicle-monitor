@@ -1,12 +1,51 @@
 package com.autodiagi.vehiclemonitor
 
 import com.autodiagi.vehiclemonitor.analysis.SessionPerformanceCalculator
+import com.autodiagi.vehiclemonitor.analysis.matchedEconomy
 import com.autodiagi.vehiclemonitor.data.TelemetrySampleEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SessionPerformanceCalculatorTest {
+    @Test fun mixedRespondersPreserveSpeedAndPartialEconomyWithoutBenchmark() {
+        val rows = (0L..12000L step 1000L).flatMap {
+            listOf(speedSample(it, 60.0).copy(ecuId = "18DAF111"), sample(it,"015E",4.0))
+        } + speedSample(14000, 77.0).copy(ecuId = "18DAF11D")
+        assertEquals(77.0, SessionPerformanceCalculator.calculate(rows).maximumSpeedKmh!!, 0.01)
+        assertNull(matchedEconomy(rows, 30000))
+        val result = matchedEconomy(rows, 30000, true)!!
+        assertEquals(40, result.partialPercent)
+        assertEquals(15.0, result.kmPerLiter, 0.01)
+    }
+
+    @Test
+    fun fastestRunCanOccurLaterInSameTrip() {
+        val rows = listOf(speedSample(0, 0.0), speedSample(4000, 100.0),
+            speedSample(6000, 0.0), speedSample(9000, 100.0))
+        assertEquals(3.0, SessionPerformanceCalculator.calculate(rows).zeroTo100Seconds!!, 0.001)
+    }
+
+    @Test
+    fun sequentialMafEstimatesAreMarkedAndMatched() {
+        val rows = (0L..8000L step 1000L).flatMap {
+            listOf(speedSample(it, 60.0), sample(it + 120, "EST-FUEL", 4.0)
+                .copy(quality = "estimated_assumption", source = "estimated_maf_petrol_closed_loop"))
+        }
+        val result = matchedEconomy(rows.reversed())!!
+        assertEquals(15.0, result.kmPerLiter, 0.001)
+        assertEquals(true, result.estimated)
+    }
+
+    @Test
+    fun missingOrDisjointFuelCannotProduceMileage() {
+        val rows = listOf(speedSample(0, 60.0), speedSample(1000, 60.0))
+        assertNull(matchedEconomy(rows))
+        assertNull(matchedEconomy(rows + sample(5000, "015E", 5.0)))
+        assertNull(matchedEconomy(listOf(speedSample(0, 60.0), sample(0, "015E", 4.0),
+            speedSample(8000, 60.0), sample(8000, "015E", 4.0))))
+    }
+
     @Test
     fun computesOnlyContiguousMeasuredSpeedCrossings() {
         val samples = listOf(

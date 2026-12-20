@@ -47,6 +47,7 @@ import com.autodiagi.vehiclemonitor.obd.transport.ConnectionState
 import com.autodiagi.vehiclemonitor.service.ObdForegroundService
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.first
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.Instant
@@ -78,10 +79,20 @@ fun VehicleSettingsScreen() {
     var showScheduleEditor by remember { mutableStateOf(false) }
     var deleteScheduleCandidate by remember { mutableStateOf<MaintenanceScheduleEntity?>(null) }
     var operationError by remember { mutableStateOf<String?>(null) }
+    val offline = setOf(ConnectionState.DISCONNECTED, ConnectionState.CONNECTION_FAILED)
+    val switchingEndsConnection = obdState.connectionState !in offline
+    suspend fun endPreviousConnection() {
+        if (ObdForegroundService.state.value.connectionState in offline) return
+        context.startService(android.content.Intent(context, ObdForegroundService::class.java)
+            .setAction(ObdForegroundService.ACTION_DISCONNECT))
+        check(kotlinx.coroutines.withTimeoutOrNull(15000L) {
+            ObdForegroundService.state.first { it.connectionState == ConnectionState.DISCONNECTED }
+        } != null) { "Could not finish the previous connection. Try again." }
+    }
     val liveOdometer = obdState.readings.values.firstOrNull {
         it.reading.pid == "01A6" &&
             SystemClock.elapsedRealtime() - it.elapsedRealtimeMillis in 0..10_000L &&
-            obdState.connectionState == ConnectionState.ECU_CONNECTED
+            obdState.vehicleId == selected?.id && obdState.connectionState == ConnectionState.ECU_CONNECTED
     }?.reading?.value?.toDouble()
     val currentOdometerKm = liveOdometer ?: selected?.odometerKm?.takeIf { it > 0f }?.toDouble()
 
@@ -90,15 +101,17 @@ fun VehicleSettingsScreen() {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text("Garage", color = Color(0xFFF1F6FA), fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text("Garage", color = palette.text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             Text(
-                "Vehicles are created from your entries or a validated ECU VIN. No demo vehicles are stored.",
+                if (switchingEndsConnection) "Changing the active vehicle ends this connection and saves the current recording. Reconnect to the selected car."
+                else "Saving or selecting a vehicle makes it active throughout AutoDiag. Sensor availability depends on the vehicle and adapter.",
                 color = MutedText,
                 modifier = Modifier.padding(top = 6.dp)
             )
         }
+        item { AppearanceSelector() }
         operationError?.let { message ->
-            item { Text(message, color = Color(0xFFE6B459)) }
+            item { Text(message, color = palette.warning) }
         }
         item {
             Button(
@@ -129,7 +142,7 @@ fun VehicleSettingsScreen() {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         "${profile.make} ${profile.model}".trim().ifEmpty { "Vehicle profile" },
-                        color = Color(0xFFF1F6FA),
+                        color = palette.text,
                         fontWeight = FontWeight.Bold,
                         fontSize = 18.sp
                     )
@@ -156,8 +169,13 @@ fun VehicleSettingsScreen() {
                         } else {
                             OutlinedButton(onClick = {
                                 scope.launch {
-                                    database.vehicleDao().selectVehicle(profile.id)
-                                    operationError = null
+                                    try {
+                                        endPreviousConnection()
+                                        database.vehicleDao().selectVehicle(profile.id)
+                                        operationError = null
+                                    } catch (error: IllegalStateException) {
+                                        operationError = error.message
+                                    }
                                 }
                             }) { Text("Select") }
                         }
@@ -173,7 +191,7 @@ fun VehicleSettingsScreen() {
         }
                 item {
                     Divider(color = Edge)
-                    Text("Service & maintenance", color = Color(0xFFF1F6FA), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text("Service & maintenance", color = palette.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     Text(
                         "Reminders are calculated only from service history and intervals you enter. No default lifespan or remaining-use estimate is assumed.",
                         color = MutedText,
@@ -191,7 +209,7 @@ fun VehicleSettingsScreen() {
                     ) { Text("Add service reminder") }
                 }
                 if (selected == null) {
-                    item { Text("Select a vehicle before adding service records.", color = Color(0xFFE6B459)) }
+                    item { Text("Select a vehicle before adding service records.", color = palette.warning) }
                 }
                 if (selected != null && schedules.isEmpty()) {
                     item { Text("No service intervals configured.", color = MutedText) }
@@ -210,8 +228,8 @@ fun VehicleSettingsScreen() {
                     )
                     Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(schedule.component, color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold)
-                            Text("Status: ${due.status.name.replace('_', ' ')}${due.dueBy.takeIf { it.isNotEmpty() }?.let { " • due by ${it.joinToString()}" }.orEmpty()}", color = Color(0xFFE6B459))
+                            Text(schedule.component, color = palette.text, fontWeight = FontWeight.Bold)
+                            Text("Status: ${due.status.name.replace('_', ' ')}${due.dueBy.takeIf { it.isNotEmpty() }?.let { " • due by ${it.joinToString()}" }.orEmpty()}", color = palette.warning)
                             Text(
                                 listOfNotNull(
                                     schedule.intervalDays?.let { "every $it days" },
@@ -266,7 +284,7 @@ fun VehicleSettingsScreen() {
                     }
                 }
                 if (serviceHistory.isNotEmpty()) {
-                    item { Text("Service history", color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold, fontSize = 17.sp) }
+                    item { Text("Service history", color = palette.text, fontWeight = FontWeight.Bold, fontSize = 17.sp) }
                     items(serviceHistory.take(10), key = { "event-${it.id}" }) { event ->
                         Text(
                             "${DateFormat.getDateInstance().format(Date(event.dateUtc))} • ${event.component} • ${event.description}",
@@ -280,15 +298,17 @@ fun VehicleSettingsScreen() {
     if (showEditor) {
         VehicleEditorDialog(
             profile = editing,
-            detectedVin = com.autodiagi.vehiclemonitor.service.ObdForegroundService.state.collectAsState().value.detectedVin,
+            detectedVin = obdState.detectedVin?.takeIf { editing == null && profiles.none { p -> p.vin.equals(it, true) } },
+            connected = switchingEndsConnection,
             onDismiss = { showEditor = false },
-            onSave = { updated ->
+            onSave = { updated, tireSpec ->
                 scope.launch {
                     try {
-                        val wasSelected = editing?.id == selected?.id
-                        val shouldSelect = wasSelected || selected == null
-                        database.vehicleDao().saveProfile(updated.copy(isSelected = shouldSelect))
-                        if (shouldSelect) database.vehicleDao().selectVehicle(updated.id)
+                        val owner = updated.vin?.let { database.vehicleDao().findByVin(it) }
+                        require(owner == null || owner.id == updated.id) { "This VIN already belongs to another Garage vehicle." }
+                        endPreviousConnection()
+                        database.vehicleDao().saveActiveProfile(updated)
+                        context.getSharedPreferences("tpms", 0).edit().putString(updated.id, tireSpec).apply()
                         showEditor = false
                         operationError = null
                     } catch (exception: Exception) {
@@ -308,7 +328,9 @@ fun VehicleSettingsScreen() {
                 TextButton(onClick = {
                     scope.launch {
                         try {
+                            if (profile.id == selected?.id) endPreviousConnection()
                             database.vehicleDao().deleteProfile(profile.id)
+                            context.getSharedPreferences("tpms", 0).edit().remove(profile.id).apply()
                             deleteCandidate = null
                         } catch (exception: Exception) {
                             operationError = exception.message ?: "Vehicle could not be removed"
@@ -361,15 +383,25 @@ fun VehicleSettingsScreen() {
 private fun VehicleEditorDialog(
     profile: VehicleProfileEntity?,
     detectedVin: String?,
+    connected: Boolean,
     onDismiss: () -> Unit,
-    onSave: (VehicleProfileEntity) -> Unit
+    onSave: (VehicleProfileEntity, String) -> Unit
 ) {
+    val settings = LocalContext.current.getSharedPreferences("tpms", 0)
+    val vehicleKey = remember(profile?.id) { profile?.id ?: UUID.randomUUID().toString() }
     var make by remember(profile?.id) { mutableStateOf(profile?.make.orEmpty()) }
     var model by remember(profile?.id) { mutableStateOf(profile?.model.orEmpty()) }
     var year by remember(profile?.id) { mutableStateOf(profile?.year?.takeIf { it > 0 }?.toString().orEmpty()) }
     var engineSize by remember(profile?.id) { mutableStateOf(profile?.engineSize.orEmpty()) }
     var odometer by remember(profile?.id) { mutableStateOf(profile?.odometerKm?.takeIf { it > 0f }?.toString().orEmpty()) }
     var vin by remember(profile?.id, detectedVin) { mutableStateOf(profile?.vin ?: detectedVin.orEmpty()) }
+    val sameVehicle = profile != null && make.trim().equals(profile.make, true) &&
+        model.trim().equals(profile.model, true) && (year.toIntOrNull() ?: 0) == profile.year &&
+        vin.trim().equals(profile.vin.orEmpty(), true)
+    var spec by remember(vehicleKey, sameVehicle) {
+        mutableStateOf(if (sameVehicle) settings.getString(vehicleKey, "").orEmpty() else "")
+    }
+    var advanced by remember(vehicleKey) { mutableStateOf(false) }
     var fuelType by remember(profile?.id) { mutableStateOf(profile?.fuelType.orEmpty()) }
     var capacity by remember(profile?.id) { mutableStateOf(profile?.fuelTankCapacityLiters?.toString().orEmpty()) }
     var transmission by remember(profile?.id) { mutableStateOf(profile?.transmission.orEmpty()) }
@@ -388,6 +420,15 @@ private fun VehicleEditorDialog(
                 item { OutlinedTextField(vin, { vin = it.uppercase() }, label = { Text("VIN (optional)") }, singleLine = true) }
                 item { OutlinedTextField(fuelType, { fuelType = it }, label = { Text("Fuel type (optional)") }, singleLine = true) }
                 item { OutlinedTextField(capacity, { capacity = it }, label = { Text("Tank capacity (L, optional)") }, singleLine = true) }
+                item {
+                    TextButton(onClick = { advanced = !advanced }) {
+                        Text("TPMS · " + (if (spec.isBlank()) "Vehicle-specific setup" else "Configured") +
+                            if (advanced) " −" else " +")
+                    }
+                    if (advanced) OutlinedTextField(spec, { spec = it.uppercase() }, label = { Text("Advanced · TPMS (optional)") },
+                        supportingText = { Text("Leave blank unless documented. CAN reply ID, Mode 22 DID and kPa per byte, space separated. Four bytes in FL FR RL RR order, FF unavailable. Reconnect after saving.") },
+                        singleLine = true)
+                }
                 item { OutlinedTextField(transmission, { transmission = it }, label = { Text("Transmission (optional)") }, singleLine = true) }
                 item { error?.let { Text(it, color = MaterialTheme.colorScheme.error) } }
             }
@@ -399,6 +440,8 @@ private fun VehicleEditorDialog(
                 val parsedCapacity = capacity.toFloatOrNull()
                 val normalizedVin = vin.trim().ifEmpty { null }
                 error = when {
+                    spec.isNotBlank() && com.autodiagi.vehiclemonitor.obd.TirePressureProfile.parse(spec) == null ->
+                        "Check the CAN ID, four-digit DID and scale (0.5, 1, 2, 2.5 or 4)"
                     make.isBlank() || model.isBlank() -> "Make and model are required"
                     year.isNotBlank() && parsedYear !in 1886..2100 -> "Enter a valid model year"
                     odometer.isNotBlank() && (parsedOdometer == null || parsedOdometer < 0f || !parsedOdometer.isFinite()) -> "Odometer must be a non-negative number"
@@ -409,7 +452,7 @@ private fun VehicleEditorDialog(
                 if (error == null) {
                     onSave(
                         VehicleProfileEntity(
-                            id = profile?.id ?: UUID.randomUUID().toString(),
+                            id = vehicleKey,
                             make = make.trim(),
                             model = model.trim(),
                             year = parsedYear,
@@ -420,10 +463,10 @@ private fun VehicleEditorDialog(
                             fuelType = fuelType.trim().ifEmpty { null },
                             transmission = transmission.trim().ifEmpty { null },
                             isSelected = profile?.isSelected ?: false
-                        )
+                        ), spec.trim()
                     )
                 }
-            }) { Text("Save") }
+            }) { Text(if (connected) "Disconnect, save & select" else "Save & select") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
@@ -554,7 +597,7 @@ private fun MaintenanceScheduleEditorDialog(
 fun EmptyStateCard(title: String, detail: String) {
     Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(title, color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold)
+            Text(title, color = palette.text, fontWeight = FontWeight.Bold)
             Text(detail, color = MutedText)
         }
     }

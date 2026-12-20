@@ -42,11 +42,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.autodiagi.vehiclemonitor.obd.transport.ConnectionState
 import com.autodiagi.vehiclemonitor.service.ObdForegroundService
+import com.autodiagi.vehiclemonitor.service.forVehicle
 
 @Composable
 fun DiagnosticsScreen() {
     val context = LocalContext.current
-    val state by ObdForegroundService.state.collectAsState()
+    val profile by remember(context) {
+        com.autodiagi.vehiclemonitor.data.AppDatabase.getDatabase(context).vehicleDao().getVehicleProfile()
+    }.collectAsState(null)
+    val rawState by ObdForegroundService.state.collectAsState()
+    val state = rawState.forVehicle(profile?.id)
     var ipAddress by remember { mutableStateOf(ObdForegroundService.DEFAULT_ADDRESS) }
     var port by remember { mutableStateOf(ObdForegroundService.DEFAULT_PORT.toString()) }
     var bluetoothAddress by remember { mutableStateOf("") }
@@ -86,7 +91,8 @@ fun DiagnosticsScreen() {
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Text("Diagnostics & Connection", color = Color(0xFFF1F6FA), fontSize = 23.sp, fontWeight = FontWeight.Bold)
+            Text("Diagnostics & Connection", color = palette.text, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+            Text(profile?.let { "${it.make} ${it.model}" } ?: "No Garage vehicle selected", color = Electric)
             Text(
                 "Adapter connection is not live until the adapter handshake, ECU support response, and fresh PID data are verified.",
                 color = MutedText,
@@ -96,7 +102,7 @@ fun DiagnosticsScreen() {
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Paired Bluetooth SPP adapter", color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold)
+                    Text("Paired Bluetooth SPP adapter", color = palette.text, fontWeight = FontWeight.Bold)
                     OutlinedTextField(
                         value = bluetoothAddress,
                         onValueChange = { bluetoothAddress = it; inputError = null },
@@ -117,7 +123,7 @@ fun DiagnosticsScreen() {
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Wi-Fi TCP adapter", color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold)
+                    Text("Wi-Fi TCP adapter", color = palette.text, fontWeight = FontWeight.Bold)
                     OutlinedTextField(
                         value = ipAddress,
                         onValueChange = { ipAddress = it; inputError = null },
@@ -134,7 +140,7 @@ fun DiagnosticsScreen() {
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
-                    inputError?.let { Text(it, color = Color(0xFFE6B459)) }
+                    inputError?.let { Text(it, color = palette.warning) }
                     Text("Default: ${ObdForegroundService.DEFAULT_ADDRESS}:${ObdForegroundService.DEFAULT_PORT} • TCP only", color = MutedText, fontSize = 12.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
@@ -178,7 +184,7 @@ fun DiagnosticsScreen() {
                             ConnectionState.CONNECTION_FAILED -> "Connection failed"
                             else -> state.connectionState.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
                         },
-                        color = if (connected) Electric else Color(0xFFE6B459),
+                        color = if (connected) Electric else palette.warning,
                         fontWeight = FontWeight.Bold
                     )
                     Text(state.message, color = MutedText)
@@ -222,7 +228,7 @@ fun DiagnosticsScreen() {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         "${state.scanLabel ?: "Scan"} • ${state.scanProgress}%",
-                        color = Color(0xFFF1F6FA),
+                        color = palette.text,
                         fontWeight = FontWeight.SemiBold
                     )
                     LinearProgressIndicator(
@@ -240,7 +246,7 @@ fun DiagnosticsScreen() {
         }
         if (state.diagnosticCodes.isNotEmpty()) {
             item {
-                Text("ECU-reported codes", color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text("ECU-reported codes", color = palette.text, fontWeight = FontWeight.Bold, fontSize = 18.sp)
             }
             items(state.diagnosticCodes, key = { "${it.mode}-${it.ecu}-${it.code}" }) { dtc ->
                 Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
@@ -248,7 +254,7 @@ fun DiagnosticsScreen() {
                         Modifier.fillMaxWidth().padding(14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(dtc.code, color = Color(0xFFF1F6FA), fontWeight = FontWeight.Bold)
+                        Text(dtc.code, color = palette.text, fontWeight = FontWeight.Bold)
                         Text(
                             "${dtcCategory(dtc.code)} • ${dtc.mode.label} • ${dtc.ecu ?: "ECU not identified"}",
                             color = MutedText
@@ -271,7 +277,7 @@ fun DiagnosticsScreen() {
                     } else {
                         "The last completed scan reported no DTCs in the scanned modes."
                     },
-                    color = if (state.lastDiagnosticHadFailure) Color(0xFFF5C451) else MutedText
+                    color = if (state.lastDiagnosticHadFailure) palette.warning else MutedText
                 )
             }
 

@@ -1,6 +1,17 @@
 package com.autodiagi.vehiclemonitor.ui
 
 import android.os.Bundle
+import android.content.res.Configuration
+import android.view.Window
+import android.view.WindowManager
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.autodiagi.vehiclemonitor.obd.transport.ConnectionState
+import com.autodiagi.vehiclemonitor.service.ObdForegroundService
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -11,7 +22,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -25,29 +36,71 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            AutoDiagAppTheme {
-                MainScreen()
+            AutoDiagAppTheme(window) {
+                MainScreen(window)
             }
         }
     }
 }
 
 @Composable
-fun AutoDiagAppTheme(content: @Composable () -> Unit) {
-    val darkColorScheme = darkColorScheme(
-        background = Night,
-        surface = Panel,
-        primary = Electric,
-        onPrimary = Night,
-        onBackground = Color(0xFFF1F6FA),
-        onSurface = Color(0xFFF1F6FA),
-        outline = Edge, secondary = Electric, surfaceVariant = Edge, onSurfaceVariant = MutedText
-    )
-    MaterialTheme(colorScheme = darkColorScheme, content = content)
+private fun AutoDiagAppTheme(window: Window, content: @Composable () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("appearance", 0) }
+    var mode by remember(prefs) { mutableStateOf(Appearance.stored(prefs.getString("theme", null))) }
+    val selection = remember(mode, prefs) {
+        ThemeSelection(mode) { choice ->
+            mode = choice
+            prefs.edit().putString("theme", choice.name).apply()
+        }
+    }
+    val dark = mode.isDark(androidx.compose.foundation.isSystemInDarkTheme())
+    val p = if (dark) DarkPalette else LightPalette
+    val scheme = remember(dark) {
+        val base = if (dark) darkColorScheme() else lightColorScheme()
+        base.copy(
+            background = p.background, surface = p.panel, onBackground = p.text,
+            onSurface = p.text, primary = p.accent, onPrimary = p.background,
+            primaryContainer = p.selected, onPrimaryContainer = p.text,
+            secondary = p.accent, onSecondary = p.background, secondaryContainer = p.selected,
+            onSecondaryContainer = p.text, outline = p.muted, outlineVariant = p.edge,
+            surfaceVariant = p.edge, onSurfaceVariant = p.muted, surfaceTint = p.accent,
+            error = p.critical, surfaceContainer = p.panel, surfaceContainerHigh = p.panel,
+            surfaceContainerLow = p.panel, surfaceContainerHighest = p.hero
+        )
+    }
+    SideEffect {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightStatusBars = !dark
+        controller.isAppearanceLightNavigationBars = !dark
+        if (android.os.Build.VERSION.SDK_INT < 35) {
+            window.statusBarColor = p.background.toArgb()
+            window.navigationBarColor = p.panel.toArgb()
+        }
+    }
+    CompositionLocalProvider(LocalPalette provides p, LocalAppearance provides selection) {
+        MaterialTheme(colorScheme = scheme, content = content)
+    }
 }
 
 @Composable
-fun MainScreen() {
+fun MainScreen(window: Window) {
+    val portraitState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+        val connection by remember {
+            ObdForegroundService.state.map { it.connectionState }.distinctUntilChanged()
+        }.collectAsState(ConnectionState.DISCONNECTED)
+        DrivingWindow(window, connection == ConnectionState.ECU_CONNECTED)
+        LandscapeCluster()
+        // Only rotating back restores app navigation. Android Home and Recents remain available.
+        BackHandler { }
+    } else {
+        portraitState.SaveableStateProvider("portrait") { PortraitNavigation() }
+    }
+}
+
+@Composable
+private fun PortraitNavigation() {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
@@ -72,6 +125,7 @@ fun MainScreen() {
                         icon = { Icon(screen.icon, contentDescription = null) },
                         label = { Text(screen.title, fontSize = 11.sp) },
                         selected = currentRoute == screen.route ||
+                            screen == Screen.Trips && currentRoute == "recorder" ||
                             screen.route == Screen.LiveTelemetry.route && currentRoute?.startsWith("${screen.route}/") == true,
                         onClick = {
                             if (currentRoute != screen.route) {
@@ -94,7 +148,7 @@ fun MainScreen() {
                             selectedTextColor = Electric,
                             unselectedIconColor = MutedText,
                             unselectedTextColor = MutedText,
-                            indicatorColor = Color(0xFF123F54)
+                            indicatorColor = palette.selected
                         )
                     )
                 }
@@ -102,7 +156,7 @@ fun MainScreen() {
         }
     ) { innerPadding ->
         BackHandler(enabled = currentRoute != Screen.Dashboard.route) {
-            navController.navigate(Screen.Dashboard.route) {
+            if (currentRoute == "recorder") navController.popBackStack() else navController.navigate(Screen.Dashboard.route) {
                 popUpTo(Screen.Dashboard.route) { inclusive = false }
                 launchSingleTop = true
             }
@@ -112,16 +166,44 @@ fun MainScreen() {
             startDestination = Screen.Dashboard.route,
             modifier = Modifier.padding(innerPadding)
         ) {
-            composable(Screen.Dashboard.route) { MainDashboardScreen(navController) }
-            composable(Screen.LiveTelemetry.route) { LiveTelemetryScreen(navController) }
+            composable(Screen.Dashboard.route) {
+                MainDashboardScreen(navController)
+            }
+            composable(Screen.LiveTelemetry.route) {
+                LiveTelemetryScreen(navController)
+            }
             composable(
                 route = "${Screen.LiveTelemetry.route}/pid/{pid}",
                 arguments = listOf(navArgument("pid") { type = androidx.navigation.NavType.StringType })
             ) { entry -> LiveTelemetryScreen(navController, entry.arguments?.getString("pid")) }
             composable(Screen.HealthReport.route) { VehicleHealthScreen(navController) }
             composable(Screen.Diagnostics.route) { DiagnosticsScreen() }
-            composable(Screen.Trips.route) { TripHistoryScreen() }
+            composable(Screen.Trips.route) { TripHistoryScreen(navController) }
+            composable("recorder") { TripHistoryScreen(navController, recorder = true) }
             composable(Screen.Settings.route) { VehicleSettingsScreen() }
+        }
+
+    }
+}
+
+@Composable
+private fun DrivingWindow(window: Window, connected: Boolean) {
+    DisposableEffect(window) {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        val previousBehavior = controller.systemBarsBehavior
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            controller.systemBarsBehavior = previousBehavior
+        }
+    }
+    if (connected) DisposableEffect(window) {
+        val awake = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        val wasAwake = window.attributes.flags and awake != 0
+        window.addFlags(awake)
+        onDispose {
+            if (!wasAwake) window.clearFlags(awake)
         }
     }
 }

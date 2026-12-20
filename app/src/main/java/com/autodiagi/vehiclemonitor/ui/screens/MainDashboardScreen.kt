@@ -3,6 +3,8 @@ package com.autodiagi.vehiclemonitor.ui.screens
 import com.autodiagi.vehiclemonitor.ui.*
 
 import android.os.SystemClock
+import androidx.compose.runtime.*
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.graphics.Brush
@@ -41,17 +43,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavController
-import com.autodiagi.vehiclemonitor.analysis.FuelDisplay
-import com.autodiagi.vehiclemonitor.analysis.FuelDisplayCalculator
 import com.autodiagi.vehiclemonitor.data.AppDatabase
 import com.autodiagi.vehiclemonitor.obd.transport.ConnectionState
 import com.autodiagi.vehiclemonitor.service.ObdForegroundService
+import com.autodiagi.vehiclemonitor.service.forVehicle
+import com.autodiagi.vehiclemonitor.service.homePressures
 import java.util.Locale
 
-private val CanvasColor = Night
-private val SurfaceColor = Panel
-private val MutedColor = MutedText
-private val AccentColor = Electric
+private val CanvasColor: Color @Composable get() = Night
+private val SurfaceColor: Color @Composable get() = Panel
+private val MutedColor: Color @Composable get() = MutedText
+private val AccentColor: Color @Composable get() = Electric
 private const val HOME_READING_MAX_AGE_MS = 5_000L
 
 @Composable
@@ -61,42 +63,40 @@ fun MainDashboardScreen(navController: NavController) {
     val profile by database.vehicleDao().getVehicleProfile().collectAsState(null)
     val allSessions by database.recordingSessionDao().getAllSessions().collectAsState(emptyList())
     val allAlerts by database.vehicleAlertDao().getAllAlerts().collectAsState(emptyList())
-    val obdState by ObdForegroundService.state.collectAsState()
+    val rawState by ObdForegroundService.state.collectAsState()
+    val obdState = rawState.forVehicle(profile?.id)
+    val prefs = remember { context.getSharedPreferences("live", 0) }
+    val favoriteKey = "favorites/${profile?.id ?: "unassigned"}"
+    var favorites by remember(favoriteKey) {
+        val legacy = prefs.getStringSet("favorites", setOf("010C", "010D", "0105", "0142"))
+        mutableStateOf(prefs.getStringSet(favoriteKey, legacy).orEmpty().toSet())
+    }
+    fun toggle(pid: String) {
+        favorites = if (pid in favorites) favorites - pid else favorites + pid
+        prefs.edit().putStringSet(favoriteKey, favorites).apply()
+    }
     val selectedVehicleId = profile?.id
     val sessions = allSessions.filter { it.vehicleId == selectedVehicleId }
     val alerts = allAlerts.filter { it.vehicleId == selectedVehicleId && it.resolvedAtUtc == null }
+    var now by remember { mutableStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(Unit) { while (true) { delay(500); now = SystemClock.elapsedRealtime() } }
     val connected = obdState.connectionState == ConnectionState.ECU_CONNECTED
+    val tires = obdState.homePressures(selectedVehicleId, SystemClock.elapsedRealtime())
+    val pinned = obdState.readings.values.filter {
+        it.reading.pid in favorites && (!it.reading.pid.startsWith("TPMS-") || it in tires)
+    }.sortedBy { it.reading.name }
     val liveTelemetryFresh = connected && obdState.readings.values.any {
-        SystemClock.elapsedRealtime() - it.elapsedRealtimeMillis in 0..HOME_READING_MAX_AGE_MS
+        (now - it.elapsedRealtimeMillis).coerceAtLeast(0L) in 0..HOME_READING_MAX_AGE_MS
     }
-    val completedSessions = sessions.filter { it.status == "completed" }
-    val matchedFuelSessions = completedSessions.filter {
-        it.distanceKm != null && it.fuelConsumedLiters != null && it.fuelConsumedLiters > 0.0
-    }
-    val coveredDistance = matchedFuelSessions.sumOf { it.distanceKm ?: 0.0 }
-    val coveredFuel = matchedFuelSessions.sumOf { it.fuelConsumedLiters ?: 0.0 }
-    val averageEconomy = if (coveredDistance > 0.0 && coveredFuel > 0.0) coveredDistance / coveredFuel else null
+    val savedSessions = com.autodiagi.vehiclemonitor.analysis.savedEvidence(sessions, selectedVehicleId)
+    val history by economyHistory(database, savedSessions)
+    val coveredDistance = com.autodiagi.vehiclemonitor.analysis.savedDistanceKm(savedSessions)
 
     fun readingRecord(pid: String) = obdState.readings.values.firstOrNull { it.reading.pid == pid }
     fun reading(pid: String) = readingRecord(pid)?.takeIf {
-        connected && SystemClock.elapsedRealtime() - it.elapsedRealtimeMillis in 0..HOME_READING_MAX_AGE_MS
+        connected && (now - it.elapsedRealtimeMillis).coerceAtLeast(0L) in 0..HOME_READING_MAX_AGE_MS
     }?.reading
-    fun unavailable(pid: String, unit: String) = when {
-        !connected -> "Offline"
-        readingRecord(pid) != null -> "Stale"
-        else -> "Unsupported $unit"
-    }
 
-    val rpm = reading("010C")
-    val speed = reading("010D")
-    val coolant = reading("0105")
-    val voltage = reading("0142")
-    val fuelRate = reading("015E")
-    val speedValue = speed?.value?.toDouble()
-    val rateValue = fuelRate?.value?.toDouble()
-    val fuelDisplay = remember(speedValue, rateValue, connected) {
-        if (connected) FuelDisplayCalculator.calculate(speedValue, rateValue) else FuelDisplay.Unavailable
-    }
     val stft = reading("0106")
     val ltft = reading("0107")
     val fuelSystemEvidence = when {
@@ -119,7 +119,7 @@ fun MainDashboardScreen(navController: NavController) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("AutoDiag AI", color = Color(0xFFF1F6FA), fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                    Text("AutoDiag AI", color = palette.text, fontSize = 23.sp, fontWeight = FontWeight.Bold)
                     Text(
                         profile?.let {
                             listOfNotNull(
@@ -136,26 +136,26 @@ fun MainDashboardScreen(navController: NavController) {
                     onClick = { navController.navigate("health") },
                     modifier = Modifier.semantics { contentDescription = "Open vehicle alerts, ${alerts.size} unresolved" }
                 ) {
-                    Icon(Icons.Default.Notifications, contentDescription = null, tint = if (alerts.isEmpty()) MutedColor else Color(0xFFF5C451))
-                    Text(" ${alerts.size}", color = Color(0xFFF1F6FA))
+                    Icon(Icons.Default.Notifications, contentDescription = null, tint = if (alerts.isEmpty()) MutedColor else palette.warning)
+                    Text(" ${alerts.size}", color = palette.text)
                 }
             }
         }
         item {
             val needsProfile = selectedVehicleId == null
             val statusColor = when {
-                liveTelemetryFresh -> Color(0xFF35D9B1)
-                connected -> Color(0xFFF5C451)
+                liveTelemetryFresh -> palette.positive
+                connected -> palette.warning
                 else -> MutedText
             }
             Card(
                 onClick = { navController.navigate(if (needsProfile) "settings" else "health") },
                 shape = RoundedCornerShape(22.dp),
-                border = BorderStroke(1.dp, Color(0xFF24506A))
+                border = BorderStroke(1.dp, palette.heroBorder)
             ) {
                 Column(
                     Modifier.fillMaxWidth().background(
-                        Brush.linearGradient(listOf(Color(0xFF12384E), Panel))
+                        Brush.linearGradient(listOf(palette.hero, Panel))
                     ).padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -171,10 +171,11 @@ fun MainDashboardScreen(navController: NavController) {
                         )
                     }
                     Text(if (needsProfile) "Set up your vehicle" else "Vehicle health",
-                        color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        color = palette.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     Text(
                         if (needsProfile) "Add a profile to track trips and health reports."
-                        else "Assessment pending · ${completedSessions.size} completed trips",
+                        else if (savedSessions.isEmpty()) "No saved sessions yet"
+                        else "${savedSessions.size} saved sessions · ${savedSessions.count { it.status == "interrupted" }} interrupted",
                         color = MutedText, fontSize = 14.sp
                     )
                     Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -186,61 +187,39 @@ fun MainDashboardScreen(navController: NavController) {
             }
         }
         item {
-            Text("Sensor readings", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text("Sensor readings", color = palette.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }
         item {
-            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                HomeMetricCard(
-                    icon = Icons.Default.Speed,
-                    title = "Engine RPM",
-                    value = rpm?.let { "${it.value.toInt()} RPM" } ?: unavailable("010C", "RPM"),
-                    modifier = Modifier.weight(1f)
-                ) { navController.navigate("telemetry/pid/010C") }
-                HomeMetricCard(
-                    icon = Icons.Default.DirectionsCar,
-                    title = "Vehicle speed",
-                    value = speed?.let { "${it.value.toInt()} km/h" } ?: unavailable("010D", "km/h"),
-                    modifier = Modifier.weight(1f)
-                ) { navController.navigate("telemetry/pid/010D") }
+            InstrumentCluster(obdState, now) {
+                navController.navigate("telemetry/pid/$it")
             }
         }
-        item {
-            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                HomeMetricCard(
-                    icon = Icons.Default.Thermostat,
-                    title = "Coolant",
-                    value = coolant?.let { "${it.value.toInt()} °C" } ?: unavailable("0105", "°C"),
-                    modifier = Modifier.weight(1f)
-                ) { navController.navigate("telemetry/pid/0105") }
-                HomeMetricCard(
-                    icon = Icons.Default.Bolt,
-                    title = "Module voltage",
-                    value = voltage?.let { "${it.value.fmt()} V" } ?: unavailable("0142", "V"),
-                    modifier = Modifier.weight(1f)
-                ) { navController.navigate("telemetry/pid/0142") }
+        if (tires.isNotEmpty()) item {
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = SurfaceColor)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Tire pressure · TPMS", color = palette.text, fontWeight = FontWeight.Bold)
+                    tires.forEach { tire ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(tire.reading.name.removeSuffix(" tire pressure"), color = MutedColor)
+                            Text("${tire.reading.value.fmt()} kPa", color = Electric)
+                        }
+                    }
+                }
             }
         }
-        item {
+        if (pinned.isNotEmpty()) item {
+            ClusterFavorites(pinned, connected, false, { navController.navigate("telemetry/pid/" + it.reading.pid) }, ::toggle)
+        }
+        history?.let { economy -> item {
             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 HomeMetricCard(
-                    icon = Icons.Default.LocalGasStation,
-                    title = "Instant fuel",
-                    value = when (fuelDisplay) {
-                        is FuelDisplay.ConsumptionRate -> "${fuelDisplay.litersPerHour.fmt()} L/h"
-                        is FuelDisplay.Economy -> "${fuelDisplay.kilometersPerLiter.fmt()} km/L"
-                        FuelDisplay.FuelCut -> "Fuel cut"
-                        FuelDisplay.Unavailable -> unavailable("015E", "fuel rate")
-                    },
-                    modifier = Modifier.weight(1f)
-                ) { navController.navigate("trips") }
-                HomeMetricCard(
-                    icon = Icons.Default.ShowChart,
-                    title = "Trip average",
-                    value = averageEconomy?.let { "${it.fmt()} km/L" } ?: "Awaiting trips",
+                    icon = Icons.Default.Timeline,
+                    title = if (economy.estimated) "Completed trips · estimated economy" else "Completed trips · average economy",
+                    value = "${economy.kmPerLiter.fmt()} km/L",
                     modifier = Modifier.weight(1f)
                 ) { navController.navigate("trips") }
             }
-        }
+        } }
         item {
             Card(
                 modifier = Modifier.fillMaxWidth().clickable { navController.navigate("health") },
@@ -249,7 +228,7 @@ fun MainDashboardScreen(navController: NavController) {
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("Fuel-system evidence", color = Color(0xFFF1F6FA), fontWeight = FontWeight.SemiBold)
+                    Text("Fuel-system evidence", color = palette.text, fontWeight = FontWeight.SemiBold)
                     Text(fuelSystemEvidence, color = MutedColor, fontSize = 12.sp)
                     Text("Tap to review current and historical findings", color = AccentColor, fontSize = 12.sp)
                 }
@@ -260,14 +239,14 @@ fun MainDashboardScreen(navController: NavController) {
                 HomeMetricCard(
                     icon = Icons.Default.Route,
                     title = "Recorded distance",
-                    value = if (completedSessions.isEmpty()) "No recorded data"
-                    else "${coveredDistance.fmt()} km • measured coverage",
+                    value = if (coveredDistance == null) "No recorded data"
+                    else "%.2f km · saved trips".format(coveredDistance),
                     modifier = Modifier.weight(1f)
                 ) { navController.navigate("trips") }
                 HomeMetricCard(
                     icon = Icons.Default.Timeline,
                     title = "Recording",
-                    value = if (obdState.isRecording) "Session in progress" else "${sessions.size} saved sessions",
+                    value = if (obdState.isRecording) "Session in progress" else "${savedSessions.size} saved sessions",
                     modifier = Modifier.weight(1f)
                 ) { navController.navigate("trips") }
             }
@@ -280,11 +259,11 @@ fun MainDashboardScreen(navController: NavController) {
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("Alerts", color = Color(0xFFF1F6FA), fontWeight = FontWeight.SemiBold)
+                    Text("Alerts", color = palette.text, fontWeight = FontWeight.SemiBold)
                     Text(
                         if (alerts.isEmpty()) "No unresolved alerts stored for this vehicle"
                         else "${alerts.size} unresolved evidence-based alerts",
-                        color = if (alerts.isEmpty()) MutedColor else Color(0xFFF5C451)
+                        color = if (alerts.isEmpty()) MutedColor else palette.warning
                     )
                     Text("Tap to inspect alert evidence", color = AccentColor, fontSize = 12.sp)
                 }
@@ -311,7 +290,7 @@ private fun HomeMetricCard(icon: ImageVector, title: String, value: String, modi
                 Text(title, color = MutedText, fontSize = 13.sp)
             }
             val numeric = value.firstOrNull()?.isDigit() == true && value.length <= 11
-            Text(value, color = if (numeric) Color.White else MutedText,
+            Text(value, color = if (numeric) palette.text else MutedText,
                 fontSize = if (numeric) 23.sp else 15.sp,
                 fontWeight = if (numeric) FontWeight.Bold else FontWeight.Medium)
         }

@@ -190,3 +190,14 @@ data class VehicleAbnormalityEventEntity(
     val dataQuality: String,
     val operatingContext: String
 )
+
+@Entity(tableName = "recording_evidence", primaryKeys = ["sessionId", "command"])
+data class RecordingEvidence(
+    val sessionId: Long,
+    val command: String,
+    val timestampUtc: Long,
+    val elapsedRealtimeMillis: Long,
+    val successful: Boolean,
+    val summary: String,
+    val rawResponse: String
+)

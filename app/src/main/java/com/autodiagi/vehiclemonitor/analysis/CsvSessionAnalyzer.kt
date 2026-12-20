@@ -25,6 +25,7 @@ data class CsvAnalysisReport(
     val timeSpanSeconds: Double?,
     val idleDurationSeconds: Double?,
     val idleFuelLiters: Double?,
+    val diagnostics: List<String>,
     val speedFuelRateCorrelation: Double?
 )
 
@@ -45,9 +46,9 @@ object CsvSessionAnalyzer {
         val missingHeaders = requiredHeaders - headers.toSet()
         if (missingHeaders.isNotEmpty()) throw IllegalArgumentException("CSV is missing required columns: ${missingHeaders.sorted().joinToString()}")
         val index = headers.withIndex().associate { it.value to it.index }
-        val aggregates = linkedMapOf<Pair<String, String>, MutableList<Double>>()
-        val sampleTimes = linkedMapOf<Pair<String, String>, MutableList<Long>>()
-        val names = mutableMapOf<Pair<String, String>, String>()
+        val aggregates = linkedMapOf<Triple<String, String, String>, MutableList<Double>>()
+        val sampleTimes = linkedMapOf<Triple<String, String, String>, MutableList<Pair<String,Long>>>()
+        val diagnostics = mutableListOf<String>()
         val timeline = linkedMapOf<Pair<String, Long>, MutableMap<String, Double>>()
         val seen = hashSetOf<String>()
         val warnings = linkedSetOf<String>()
@@ -72,6 +73,19 @@ object CsvSessionAnalyzer {
                 return@forEach
             }
             fun value(column: String): String? = index[column]?.let { fields.getOrNull(it)?.trim() }
+            if (value("record_type") == "request") return@forEach
+            if (value("pid") == "EST-FUEL" && value("quality") == "estimated_assumption") {
+                warnings += "Estimates excluded from measured statistics."
+                return@forEach
+            }
+            if (value("record_type") == "raw") {
+                warnings += "Raw ECU replies are kept in the CSV and excluded from numeric statistics."
+                return@forEach
+            }
+            if (value("record_type") in setOf("diagnostic", "coverage")) {
+                diagnostics += "${value("pid")} ${value("name")} · ${value("description")}"
+                return@forEach
+            }
             val timestamp = value("timestamp_utc")?.toLongOrNull()
             val elapsed = value("elapsed_realtime_ms")?.toLongOrNull()
             val pid = value("pid")?.uppercase()
@@ -105,15 +119,14 @@ object CsvSessionAnalyzer {
                 rejected++
                 return@forEach
             }
-            val key = "$sessionId|$timestamp|$elapsed|$pid|$unit"
+            val key = "$sessionId|$timestamp|$elapsed|$pid|$unit|$name"
             if (!seen.add(key)) {
                 duplicates++
                 return@forEach
             }
-            val group = pid to unit
+            val group = Triple(pid, unit, name)
             aggregates.getOrPut(group) { mutableListOf() } += sensorValue
-            sampleTimes.getOrPut(group) { mutableListOf() } += elapsed
-            names.putIfAbsent(group, name)
+            sampleTimes.getOrPut(group) { mutableListOf() } += sessionId to elapsed
             val expectedUnit = expectedCoreUnits[pid]
             if (expectedUnit != null && !unit.equals(expectedUnit, ignoreCase = true)) {
                 wrongCoreUnits = true
@@ -123,13 +136,14 @@ object CsvSessionAnalyzer {
             accepted++
         }
         val summaries = aggregates.map { (key, values) ->
-            val times = sampleTimes.getValue(key).distinct().sorted()
-            val intervals = times.zipWithNext().mapNotNull { (first, second) ->
-                (second - first).takeIf { it in 1..5_000L }
+            val intervals = sampleTimes.getValue(key).groupBy { it.first }.values.flatMap { group ->
+                group.map { it.second }.distinct().sorted().zipWithNext().mapNotNull { (first, second) ->
+                    (second - first).takeIf { it in 1..5_000L }
+                }
             }
             CsvPidSummary(
                 pid = key.first,
-                name = names.getValue(key),
+                name = key.third,
                 unit = key.second,
                 sampleCount = values.size,
                 minimum = values.minOrNull()!!,
@@ -144,29 +158,22 @@ object CsvSessionAnalyzer {
         if (rejected > 0) warnings += "$rejected rows were rejected or excluded; inspect the source before relying on coverage."
         if (duplicates > 0) warnings += "$duplicates duplicate rows were ignored."
         if (wrongCoreUnits) warnings += "Core PID values with unexpected units were excluded from combined calculations."
-        val orderedTimeline = timeline.entries.groupBy { it.key.first }.values.flatMap { session ->
-            session.sortedBy { it.key.second }.zipWithNext()
-        }
-        var idleMillis = 0L
+        var idleSeconds = 0.0
         var idleFuelLiters = 0.0
-        val pairedSpeedFuel = timeline.values.mapNotNull { row ->
-            val speed = row["010D"]
-            val flow = row["015E"]
-            if (speed != null && flow != null) speed to flow else null
-        }
-        orderedTimeline.forEach { (first, second) ->
-            val delta = second.key.second - first.key.second
-            val a = first.value
-            val b = second.value
-            val isIdle = delta in 1..5_000L &&
-                (a["010C"] ?: 0.0) > 0.0 && (b["010C"] ?: 0.0) > 0.0 &&
-                (a["010D"] ?: Double.POSITIVE_INFINITY) <= 1.0 &&
-                (b["010D"] ?: Double.POSITIVE_INFINITY) <= 1.0
-            val firstFlow = a["015E"]
-            val secondFlow = b["015E"]
-            if (isIdle && firstFlow != null && secondFlow != null) {
-                idleMillis += delta
-                idleFuelLiters += (firstFlow + secondFlow) / 2.0 * delta / 3_600_000.0
+        val pairedSpeedFuel = mutableListOf<Pair<Double,Double>>()
+        for (session in timeline.entries.groupBy { it.key.first }.values) {
+            val rows = session.flatMap { entry ->
+                entry.value.filterKeys { it in expectedCoreUnits }.map { (pid,v) ->
+                    com.autodiagi.vehiclemonitor.data.TelemetrySampleEntity(0,null,null,0,entry.key.second,
+                        pid,pid,v,expectedCoreUnits.getValue(pid),"","valid","ecu",null)
+                }
+            }
+            val metrics = SessionPerformanceCalculator.calculate(rows)
+            idleSeconds += metrics.idleDurationSeconds ?: 0.0
+            idleFuelLiters += metrics.idleFuelLiters ?: 0.0
+            val flows = series(rows,"015E")
+            for (speed in series(rows,"010D")) {
+                nearby(flows,speed.elapsedRealtimeMillis)?.let { pairedSpeedFuel.add(speed.value to it.value) }
             }
         }
         val correlation = pairedSpeedFuel.takeIf { it.size >= 3 }?.let(::pearsonCorrelation)
@@ -177,6 +184,7 @@ object CsvSessionAnalyzer {
             if (first != null && last != null) (last - first) / 1000.0 else null
         }.maxOrNull()
         return CsvAnalysisReport(
+            diagnostics = diagnostics,
             rowsAccepted = accepted,
             rowsRejected = rejected,
             duplicateRows = duplicates,
@@ -184,7 +192,7 @@ object CsvSessionAnalyzer {
             summaries = summaries,
             warnings = warnings.toList(),
             timeSpanSeconds = timeSpan,
-            idleDurationSeconds = idleMillis.takeIf { it > 0L }?.div(1000.0),
+            idleDurationSeconds = idleSeconds.takeIf { it > 0.0 },
             idleFuelLiters = idleFuelLiters.takeIf { it > 0.0 },
             speedFuelRateCorrelation = correlation
         )

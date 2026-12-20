@@ -15,11 +15,16 @@ import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.room.withTransaction
 import com.autodiagi.vehiclemonitor.R
+import com.autodiagi.vehiclemonitor.BuildConfig
+import com.autodiagi.vehiclemonitor.obd.RecordingPlan
 import com.autodiagi.vehiclemonitor.analysis.FuelEstimator
 import com.autodiagi.vehiclemonitor.analysis.AlarmRuleEngine
 import com.autodiagi.vehiclemonitor.analysis.AlarmRuleResult
 import com.autodiagi.vehiclemonitor.analysis.TripAccumulator
 import com.autodiagi.vehiclemonitor.data.AppDatabase
+import com.autodiagi.vehiclemonitor.data.RecordingEvidence
+import com.autodiagi.vehiclemonitor.obd.RecordingDiagnostics
+import com.autodiagi.vehiclemonitor.obd.recordingPids
 import com.autodiagi.vehiclemonitor.data.DiagnosticScanEntity
 import com.autodiagi.vehiclemonitor.data.RecordingSessionEntity
 import com.autodiagi.vehiclemonitor.data.TelemetrySampleEntity
@@ -58,13 +63,17 @@ data class TimedSensorReading(
     val timestampUtc: Long,
     val elapsedRealtimeMillis: Long,
     val rawResponse: String,
-    val quality: String = "valid"
+    val quality: String = "valid",
+    val ecuId: String? = null
 )
 data class ObdServiceState(
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
     val message: String = "Connect to a verified OBD-II adapter",
     val readings: Map<String, TimedSensorReading> = emptyMap(),
     val supportedPidCount: Int = 0,
+    val supportedPids: Set<String> = emptySet(),
+    val petrolProfile: Boolean = false,
+    val displacementLiters: Double? = null,
     val readingHistory: Map<String, List<TimedSensorReading>> = emptyMap(),
     val detectedVin: String? = null,
     val vehicleId: String? = null,
@@ -80,6 +89,42 @@ data class ObdServiceState(
     val clearInProgress: Boolean = false
 )
 
+internal fun vinConflict(selectedId: String?, savedVin: String?, detected: String?, ownerId: String?): Boolean {
+    if (selectedId == null || detected.isNullOrBlank()) return false
+    return (ownerId != null && ownerId != selectedId) ||
+        (!savedVin.isNullOrBlank() && !savedVin.trim().equals(detected, ignoreCase = true))
+}
+
+internal fun ObdServiceState.forVehicle(id: String?): ObdServiceState {
+    if (vehicleId == id) return this
+    if (vehicleId == null && readings.isEmpty() && connectionState != ConnectionState.ECU_CONNECTED) return this
+    return ObdServiceState(message = "Connect the vehicle selected in Garage")
+}
+
+internal fun ObdServiceState.homePressures(selectedId: String?, now: Long): List<TimedSensorReading> {
+    if (connectionState != ConnectionState.ECU_CONNECTED || selectedId == null || selectedId != vehicleId)
+        return emptyList()
+    return readings.values.filter {
+        it.reading.pid in setOf("TPMS-1", "TPMS-2", "TPMS-3", "TPMS-4") &&
+            it.quality == "valid" && it.reading.unit == "kPa" && it.reading.value.isFinite() &&
+            it.reading.value >= 0f && now - it.elapsedRealtimeMillis in 0L..35000L
+    }.sortedBy { it.reading.pid }
+}
+
+internal fun ObdServiceState.withoutMissingTires(received: List<TimedSensorReading>): ObdServiceState {
+    val present = received.map { it.reading.pid }.toSet()
+    return copy(readings = readings.filterValues {
+        !it.reading.pid.startsWith("TPMS-") || it.reading.pid in present
+    })
+}
+
+internal fun engineLiters(text: String?): Double? {
+    val match = Regex("""(\d+(?:[.,]\d+)?)\s*(l|cc)?""").matchEntire(text?.trim()?.lowercase() ?: return null)
+        ?: return null
+    val size = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
+    return (if (match.groupValues[2] == "cc") size / 1000 else size).takeIf { it in 0.5..10.0 }
+}
+
 class ObdForegroundService : Service() {
     private val serviceJob = SupervisorJob()
     private val serviceScope = CoroutineScope(Dispatchers.IO + serviceJob)
@@ -87,7 +132,9 @@ class ObdForegroundService : Service() {
     private var transport: ObdTransport? = null
     private var engine: Elm327Engine? = null
     private var monitoringJob: Job? = null
+    @Volatile private var stopSessionId: Long? = null
     private var scanJob: Job? = null
+    private var clearJob: Job? = null
 
     companion object {
         const val ACTION_CONNECT = "com.autodiagi.vehiclemonitor.action.CONNECT"
@@ -115,14 +162,6 @@ class ObdForegroundService : Service() {
         private const val MAX_SAFE_SAMPLE_AGE_MILLIS = 5_000L
         private const val LOW_FUEL_TRIGGER_PERCENT = 10f
         private const val LOW_FUEL_RESOLVE_PERCENT = 15f
-        private val pollPriority = listOf(
-            "0101", "010C", "010D", "0105", "0110", "015E", "0142", "012F", "0111",
-            "0103", "0104", "0106", "0107", "010A", "010B", "010F", "011F",
-            "0121", "0123", "012C", "012D", "012E", "0131", "0133", "013C",
-            "013D", "013E", "013F", "0143", "0144", "0145", "0146", "0149",
-            "014A", "014B", "014C", "0151", "015C", "01A6"
-        )
-        private val bitmapPids = setOf("0120", "0140", "0160", "0180", "01A0", "01C0", "01E0")
         private val mutableState = MutableStateFlow(ObdServiceState())
         val state: StateFlow<ObdServiceState> = mutableState
     }
@@ -158,7 +197,7 @@ class ObdForegroundService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_CLEAR_CODES -> {
-                serviceScope.launch { clearCodesAfterConfirmation() }
+                if (clearJob?.isActive != true) clearJob = serviceScope.launch { clearCodesAfterConfirmation() }
                 return START_NOT_STICKY
             }
             ACTION_START_RECORDING -> {
@@ -173,9 +212,12 @@ class ObdForegroundService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_STOP_RECORDING -> {
+                val active = mutableState.value.activeSessionId
+                if (intent.hasExtra("sessionId") && intent.getLongExtra("sessionId", -1L) != active) return START_NOT_STICKY
+                stopSessionId = active
                 mutableState.value = mutableState.value.copy(
                     manualRecordingRequested = false,
-                    message = "Manual recording stop requested; saving the current session"
+                    message = "Saving the current session"
                 )
                 return START_NOT_STICKY
             }
@@ -203,7 +245,8 @@ class ObdForegroundService : Service() {
                 return
             }
         }
-        val elm = Elm327Engine(activeTransport)
+        val audit = SessionAudit(AppDatabase.getDatabase(applicationContext).telemetryDao())
+        val elm = Elm327Engine(activeTransport, audit::record)
         transport = activeTransport
         engine = elm
         mutableState.value = ObdServiceState(
@@ -233,6 +276,7 @@ class ObdForegroundService : Service() {
             mutableState.value = mutableState.value.copy(
                 connectionState = ConnectionState.DETECTING_PROTOCOL,
                 message = "Adapter responded; waiting for fresh ECU telemetry",
+                supportedPids = elm.supportedPids(),
                 supportedPidCount = elm.supportedPids().size
             )
 
@@ -245,29 +289,38 @@ class ObdForegroundService : Service() {
             }
             val savedProfile = database.vehicleDao().getSelectedProfileOnce()
             val matchedProfile = detectedVin?.let { database.vehicleDao().findByVin(it) }
-            val selectedProfile = when {
-                matchedProfile != null -> {
-                    database.vehicleDao().selectVehicle(matchedProfile.id)
-                    matchedProfile
-                }
-                detectedVin != null -> null
-                else -> savedProfile
+            if (vinConflict(savedProfile?.id, savedProfile?.vin, detectedVin, matchedProfile?.id)) {
+                mutableState.update { it.copy(detectedVin = detectedVin) }
+                failConnection("VIN mismatch. Select the connected vehicle in Garage and reconnect.")
+                return
             }
+            val selectedProfile = savedProfile
             mutableState.value = mutableState.value.copy(
                 detectedVin = detectedVin,
                 vehicleId = selectedProfile?.id,
+                displacementLiters = engineLiters(selectedProfile?.engineSize),
+                petrolProfile = selectedProfile?.fuelType?.let {
+                    it.contains("petrol", true) || it.contains("gasoline", true)
+                } == true,
                 message = when {
-                    detectedVin != null && matchedProfile == null -> "ECU VIN found; register or select this vehicle in Garage"
-                    detectedVin != null -> "ECU VIN matched a saved vehicle"
-                    selectedProfile != null -> "Using manually selected vehicle; ECU VIN is unavailable"
-                    else -> "ECU verified; no vehicle profile selected"
+                    selectedProfile == null -> "Select a vehicle in Garage to associate recordings"
+                    detectedVin != null && matchedProfile != null -> "VIN matches the selected Garage vehicle"
+                    detectedVin != null -> "Using the Garage selection without a saved VIN"
+                    else -> "Using Garage selection. ECU VIN unavailable."
                 }
             )
 
-            monitor(database, elm, activeTransport, selectedProfile)
+            monitor(database, elm, activeTransport, selectedProfile, audit)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (exception: Exception) {
+            val openId = mutableState.value.activeSessionId
+            if (openId != null) {
+                val dao = AppDatabase.getDatabase(applicationContext).recordingSessionDao()
+                dao.getSession(openId)?.takeIf { it.status == "recording" }?.let {
+                    dao.updateSession(it.copy(status = "interrupted", endTimeUtc = System.currentTimeMillis()))
+                }
+            }
             failConnection(exception.message ?: "OBD connection was interrupted")
         } finally {
             activeTransport.disconnect()
@@ -278,51 +331,124 @@ class ObdForegroundService : Service() {
         database: AppDatabase,
         elm: Elm327Engine,
         activeTransport: ObdTransport,
-        selectedProfile: com.autodiagi.vehiclemonitor.data.VehicleProfileEntity?
+        selectedProfile: com.autodiagi.vehiclemonitor.data.VehicleProfileEntity?,
+        audit: SessionAudit
     ) {
         val vehicleId = selectedProfile?.id
-        val supportedPids = elm.supportedPids()
-        val pollPids = pollPriority.filter { it in supportedPids } +
-            (supportedPids intersect SensorDecoder.knownPids()).filterNot { it in pollPriority || it in bitmapPids }
-        if (pollPids.isEmpty()) {
+        val tires = vehicleId?.let {
+            com.autodiagi.vehiclemonitor.obd.TirePressureProfile.parse(
+                getSharedPreferences("tpms", 0).getString(it, null))
+        }
+        var nextTires = 0L
+        var supportedPids = elm.supportedPids()
+        var plan = RecordingPlan(supportedPids)
+        var lastReply = SystemClock.elapsedRealtime()
+        var nextDiscovery = lastReply
+        suspend fun saveSupport(id: Long, utc: Long, elapsed: Long) {
+            for ((ecu, pids) in elm.supportByEcu()) {
+                database.telemetryDao().saveEvidence(RecordingEvidence(
+                    id, "support/${ecu ?: "anonymous"}", utc, elapsed, true, pids.sorted().joinToString(" "), ""
+                ))
+            }
+            database.telemetryDao().saveEvidence(RecordingEvidence(
+                id, "01", utc, elapsed, true,
+                recordingPids.keys.filter { it in supportedPids }.joinToString(" "),
+                supportedPids.sorted().joinToString(" ")
+            ))
+        }
+        if (plan.decoded.isEmpty()) {
             failConnection("The ECU reports no supported live-data PIDs")
             return
         }
 
         var activeSessionId: Long? = null
+        var diagnostics: RecordingDiagnostics? = null
         var sessionStartedManually = false
         var suppressAutomaticStart = false
-        var tripAccumulator = TripAccumulator()
+        var tripAccumulator = TripAccumulator(5000)
         var positiveRpmPolls = 0
         var zeroRpmPolls = 0
         var coolantAlarmPolls = 0
         var voltageAlarmPolls = 0
 
         while (serviceScope.isActive && activeTransport.isConnected()) {
+            audit.beginCycle()
             val cycleStartUtc = System.currentTimeMillis()
             val cycleStartElapsed = SystemClock.elapsedRealtime()
             val currentReadings = linkedMapOf<String, TimedSensorReading>()
+            if (cycleStartElapsed >= nextDiscovery &&
+                (elm.needsDiscovery || cycleStartElapsed - lastReply >= 5000L)) {
+                nextDiscovery = cycleStartElapsed + 10000L
+                val changed = try {
+                    pollMutex.withLock { elm.refreshSupport() }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    if (!activeTransport.isConnected()) break
+                    false
+                }
+                if (changed) {
+                    supportedPids = elm.supportedPids()
+                    plan = RecordingPlan(supportedPids)
+                    mutableState.update { it.copy(supportedPids = supportedPids, supportedPidCount = supportedPids.size) }
+                    activeSessionId?.let {
+                        saveSupport(it, cycleStartUtc, cycleStartElapsed)
+                        diagnostics = elm.recordingDiagnostics()
+                    }
+                }
+            }
 
-            for (pid in pollPids) {
+            val undecoded = mutableListOf<RecordingEvidence>()
+            for (pid in plan.nextLiveBatch(activeSessionId != null || mutableState.value.manualRecordingRequested, elm.pacing.secondaryCount)) {
+                if (!elm.pacing.ready(pid, System.nanoTime() / 1_000_000L)) continue
                 if (!activeTransport.isConnected()) break
                 try {
                     val decoded = pollMutex.withLock {
                         val response = elm.queryPid(pid)
                         val receivedUtc = System.currentTimeMillis()
                         val receivedElapsed = SystemClock.elapsedRealtime()
-                        SensorDecoder.decodeAll(pid, response).map { reading ->
-                            TimedSensorReading(reading, receivedUtc, receivedElapsed, response)
+                        val readings = SensorDecoder.decodeAll(pid, response)
+                        if (readings.isEmpty()) {
+                            undecoded += plan.rawEvidence(activeSessionId ?: 0L, pid, receivedUtc, receivedElapsed, response)
+                        }
+                        readings.map { reading ->
+                            TimedSensorReading(reading, receivedUtc, receivedElapsed, response,
+                                ecuId = com.autodiagi.vehiclemonitor.obd.ObdResponseParser.frames(response).firstOrNull()?.header)
                         }
                     }
                     decoded.forEach { currentReadings[it.reading.name] = it }
-                    if (decoded.isNotEmpty()) publishReadings(decoded)
+                    if (decoded.isNotEmpty()) {
+                        lastReply = decoded.first().elapsedRealtimeMillis
+                        publishReadings(decoded)
+                    }
                 } catch (exception: CancellationException) {
                     throw exception
                 } catch (exception: Exception) {
-                    if (!activeTransport.isConnected()) throw exception
+                    if (!activeTransport.isConnected()) break
                 }
             }
-            if (!activeTransport.isConnected()) throw IllegalStateException("Adapter connection was lost")
+            if (tires != null && cycleStartElapsed >= nextTires && currentReadings.isNotEmpty() &&
+                !mutableState.value.scanInProgress && !mutableState.value.clearInProgress) {
+                nextTires = cycleStartElapsed + 25000L
+                val reply = try {
+                    pollMutex.withLock { elm.readTires(tires) }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                val pressures = tires.decode(reply.orEmpty()).map {
+                    TimedSensorReading(it, System.currentTimeMillis(), SystemClock.elapsedRealtime(), reply.orEmpty(),
+                        ecuId = tires.header)
+                }
+                mutableState.update { it.withoutMissingTires(pressures) }
+                if (pressures.isNotEmpty()) {
+                    pressures.forEach { currentReadings[it.reading.name] = it }
+                    publishReadings(pressures)
+                } else nextTires = cycleStartElapsed + 120000L
+            }
+            // A transport loss late in a cycle must not discard already received values.
+            if (!activeTransport.isConnected() && (activeSessionId == null || currentReadings.isEmpty() && undecoded.isEmpty())) break
             updateLowFuelAlert(database, vehicleId, currentReadings.values.firstOrNull { it.reading.pid == "012F" })
             val sampleTimeUtc = currentReadings.values
                 .takeIf { it.isNotEmpty() }?.map { it.timestampUtc }?.average()?.toLong() ?: cycleStartUtc
@@ -357,7 +483,17 @@ class ObdForegroundService : Service() {
             }
             val fuelRate = currentReadings.values.firstOrNull { it.reading.pid == "015E" }?.reading?.value
             val maf = currentReadings.values.firstOrNull { it.reading.pid == "0110" }?.reading?.value
-            val estimatedFuelRate = fuelRate ?: maf?.let { FuelEstimator.litersPerHourFromMaf(it.toDouble())?.toFloat() }
+            val mafSample = currentReadings.values.firstOrNull { it.reading.pid == "0110" }
+            // MAF must be new. A missed status poll can reuse the last same-ECU
+            // closed-loop confirmation only within the existing three-second bound.
+            val mixture = currentReadings["Fuel system 1"] ?: mutableState.value.readings["Fuel system 1"]
+            val engineSample = currentReadings.values.firstOrNull { it.reading.pid == "010C" }
+            val estimatedFuelRate = if (mafSample != null && mixture != null &&
+                mixture.reading.value == 2f && kotlin.math.abs(mafSample.elapsedRealtimeMillis - mixture.elapsedRealtimeMillis) <= 3000L &&
+                mafSample.ecuId == mixture.ecuId && engineSample != null && engineSample.ecuId == mafSample.ecuId &&
+                kotlin.math.abs(engineSample.elapsedRealtimeMillis - mafSample.elapsedRealtimeMillis) <= 3000L &&
+                rpm != null && rpm > 0f)
+                maf?.let { FuelEstimator.litersPerHourFromMaf(it.toDouble())?.toFloat() } else null
             val eligibleFuelRate = when {
                 fuelRate != null -> fuelRate
                 selectedProfile?.fuelType?.contains("petrol", ignoreCase = true) == true ||
@@ -365,7 +501,6 @@ class ObdForegroundService : Service() {
                 else -> null
             }
             if (fuelRate == null && eligibleFuelRate != null) {
-                val mafSample = currentReadings.values.firstOrNull { it.reading.pid == "0110" }
                 if (mafSample != null) {
                     val estimated = SensorReading(
                         pid = "EST-FUEL",
@@ -395,12 +530,12 @@ class ObdForegroundService : Service() {
             if (activeSessionId == null &&
                 (manualRecordingRequested || (!suppressAutomaticStart && positiveRpmPolls >= ENGINE_START_CONFIRMATION_POLLS))
             ) {
-                tripAccumulator = TripAccumulator()
+                tripAccumulator = TripAccumulator(5000)
                 sessionStartedManually = manualRecordingRequested
                 activeSessionId = database.recordingSessionDao().insertSession(
                     RecordingSessionEntity(
                         vehicleId = vehicleId,
-                        startTimeUtc = sampleTimeUtc,
+                        startTimeUtc = cycleStartUtc,
                         endTimeUtc = null,
                         durationMillis = 0,
                         status = "recording",
@@ -410,6 +545,12 @@ class ObdForegroundService : Service() {
                         fuelCoverageSeconds = 0.0
                     )
                 )
+                audit.start(activeSessionId)
+                saveSupport(activeSessionId, cycleStartUtc, cycleStartElapsed)
+                diagnostics = elm.recordingDiagnostics()
+                database.telemetryDao().saveEvidence(RecordingEvidence(
+                    activeSessionId, "APP", cycleStartUtc, cycleStartElapsed, true, BuildConfig.VERSION_NAME, ""
+                ))
                 mutableState.value = mutableState.value.copy(
                     isRecording = true,
                     activeSessionId = activeSessionId,
@@ -419,11 +560,10 @@ class ObdForegroundService : Service() {
 
             val sessionId = activeSessionId
             if (sessionId != null) {
-                tripAccumulator.add(
-                    elapsedRealtime,
-                    speedKmh = speed?.toDouble(),
-                    fuelRateLph = fuelRate?.toDouble()
-                )
+                val speedRow = currentReadings.values.firstOrNull { it.reading.pid == "010D" }
+                val fuelRow = currentReadings.values.firstOrNull { it.reading.pid == "015E" }
+                tripAccumulator.addTimed(cycleStartElapsed, SystemClock.elapsedRealtime(),
+                    speedRow?.elapsedRealtimeMillis, speed?.toDouble(), fuelRow?.elapsedRealtimeMillis, fuelRate?.toDouble())
                 val samples = currentReadings.values.map { timed ->
                     TelemetrySampleEntity(
                         sessionId = sessionId,
@@ -436,8 +576,8 @@ class ObdForegroundService : Service() {
                         unit = timed.reading.unit,
                         rawResponse = timed.rawResponse,
                         quality = timed.quality,
-                        source = if (timed.quality == "valid") "ecu" else "estimated_maf_petrol",
-                        ecuId = null
+                        source = if (timed.quality == "valid") "ecu" else "estimated_maf_petrol_closed_loop",
+                        ecuId = timed.ecuId
                     )
                 }
                 val totals = tripAccumulator.totals()
@@ -445,6 +585,9 @@ class ObdForegroundService : Service() {
                 if (session != null) {
                     database.withTransaction {
                         if (samples.isNotEmpty()) database.telemetryDao().insertSamples(samples)
+                        if (undecoded.isNotEmpty()) database.telemetryDao().saveRawReplies(
+                            undecoded.map { it.copy(sessionId = sessionId) }
+                        )
                         database.recordingSessionDao().updateSession(
                             session.copy(
                                 durationMillis = (totals.elapsedSeconds * 1000).toLong(),
@@ -456,10 +599,22 @@ class ObdForegroundService : Service() {
                         )
                     }
                 }
-                val manualStopRequested = sessionStartedManually && !mutableState.value.manualRecordingRequested
+                if (!activeTransport.isConnected()) break
+                // Persist the telemetry batch first, then interleave one read-only diagnostic step.
+                if (plan.completedSweep && stopSessionId != sessionId && zeroRpmPolls < ENGINE_STOP_CONFIRMATION_POLLS &&
+                    !mutableState.value.scanInProgress && !mutableState.value.clearInProgress) {
+                    val snapshot = pollMutex.withLock { diagnostics?.next() }
+                    if (snapshot != null) {
+                        database.telemetryDao().saveEvidence(RecordingEvidence(
+                            sessionId, snapshot.command, System.currentTimeMillis(), SystemClock.elapsedRealtime(),
+                            snapshot.successful, snapshot.summary, snapshot.raw
+                        ))
+                    }
+                }
+                val manualStopRequested = stopSessionId == sessionId || (sessionStartedManually && !mutableState.value.manualRecordingRequested)
                 val automaticStopConfirmed = !sessionStartedManually && zeroRpmPolls >= ENGINE_STOP_CONFIRMATION_POLLS
                 if (manualStopRequested || automaticStopConfirmed) {
-                    if (manualStopRequested && positiveRpmPolls >= ENGINE_START_CONFIRMATION_POLLS) {
+                    if (manualStopRequested && zeroRpmPolls < ENGINE_STOP_CONFIRMATION_POLLS) {
                         suppressAutomaticStart = true
                     }
                     database.recordingSessionDao().getSession(sessionId)?.let {
@@ -467,13 +622,14 @@ class ObdForegroundService : Service() {
                             it.copy(endTimeUtc = sampleTimeUtc, status = "completed")
                         )
                     }
+                    audit.stop()
                     activeSessionId = null
                     sessionStartedManually = false
                     mutableState.value = mutableState.value.copy(
                         isRecording = false,
                         activeSessionId = null,
                         manualRecordingRequested = false,
-                        message = if (manualStopRequested) "Manual session saved" else "Engine-off confirmed; session saved"
+                        message = if (manualStopRequested) "Session saved" else "Engine-off confirmed; session saved"
                     )
                 }
             }
@@ -532,6 +688,7 @@ class ObdForegroundService : Service() {
         }
         mutableState.value = mutableState.value.copy(
             scanInProgress = true,
+            lastDiagnosticHadFailure = true,
             scanProgress = 0,
             scanLabel = if (deep) "Deep scan" else "Quick scan"
         )
@@ -613,7 +770,7 @@ class ObdForegroundService : Service() {
             ""
         }
         val freezeValid = com.autodiagi.vehiclemonitor.obd.ObdResponseParser
-            .payload(freezeResponse, service = 0x42, pid = 0x00) != null
+            .payload(freezeResponse, service = 0x42, pid = 0x00)?.size in setOf(4, 5)
         saveEvidenceScan(
             database,
             "FREEZE_FRAME_SUPPORT_0200",
@@ -671,7 +828,7 @@ class ObdForegroundService : Service() {
             mutableState.value = current.copy(message = "A verified, live ECU connection is required")
             return
         }
-        mutableState.value = current.copy(clearInProgress = true)
+        mutableState.value = current.copy(clearInProgress = true, lastDiagnosticHadFailure = true)
         try {
             pollMutex.withLock {
                 val database = AppDatabase.getDatabase(applicationContext)
@@ -770,7 +927,9 @@ class ObdForegroundService : Service() {
                 scannedAtUtc = now,
                 mode = mode.name,
                 successful = true,
-                resultSummary = result.codes.joinToString(",") { it.code }.ifEmpty { "No codes reported" },
+                resultSummary = result.codes.joinToString(",") { code ->
+                    code.code + (code.ecu?.let { " [$it]" } ?: "")
+                }.ifEmpty { "No codes reported" },
                 rawResponse = result.rawResponse
             )
             is DiagnosticScanResult.Failed -> DiagnosticScanEntity(
@@ -779,7 +938,7 @@ class ObdForegroundService : Service() {
                 mode = mode.name,
                 successful = false,
                 resultSummary = result.reason,
-                rawResponse = ""
+                rawResponse = result.raw
             )
         }
         database.diagnosticScanDao().insertScan(scan)
@@ -960,10 +1119,17 @@ class ObdForegroundService : Service() {
     }
 
     private suspend fun disconnectAndStop() {
+        scanJob?.cancelAndJoin()
+        clearJob?.cancelAndJoin()
+        val activeId = mutableState.value.activeSessionId
         monitoringJob?.cancelAndJoin()
-        AppDatabase.getDatabase(applicationContext)
-            .recordingSessionDao()
-            .markOpenSessionsInterrupted(System.currentTimeMillis())
+        val database = AppDatabase.getDatabase(applicationContext)
+        val endedAt = System.currentTimeMillis()
+        database.withTransaction {
+            val dao = database.recordingSessionDao()
+            activeId?.let { dao.finishOnDisconnect(it, endedAt) }
+            dao.markOpenSessionsInterrupted(endedAt)
+        }
         transport?.disconnect()
         mutableState.value = mutableState.value.copy(
             connectionState = ConnectionState.DISCONNECTED,
