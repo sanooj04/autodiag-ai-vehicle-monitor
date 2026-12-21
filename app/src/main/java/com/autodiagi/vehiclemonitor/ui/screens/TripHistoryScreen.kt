@@ -1,5 +1,7 @@
 package com.autodiagi.vehiclemonitor.ui.screens
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import com.autodiagi.vehiclemonitor.ui.*
 
 import android.content.Context
@@ -97,7 +99,7 @@ internal fun SessionDetailDialog(session: RecordingSessionEntity, onDismiss: () 
     val context = LocalContext.current
     val database = remember(context) { AppDatabase.getDatabase(context) }
     val samples by remember(session.id) { database.telemetryDao().getSamplesForSession(session.id)
-        .map { correctedSamples(it) }.flowOn(Dispatchers.Default) }.collectAsState(emptyList())
+        .map { correctedSamples(it) }.flowOn(Dispatchers.Default) }.collectAsStateWithLifecycle(emptyList())
     val evidence by reportState<List<RecordingEvidence>?>(null, session.id) {
         database.telemetryDao().sessionEvidence(session.id)
     }
@@ -173,15 +175,41 @@ internal fun SessionDetailDialog(session: RecordingSessionEntity, onDismiss: () 
         }
     }
 
-    Dialog(onDismissRequest = onDismiss, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+    var fullReport by remember(session.id) { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    fun showReport(open: Boolean) {
+        fullReport = open
+        scope.launch { scroll.scrollTo(0) }
+    }
+    val seconds = session.durationMillis / 1000
+    val overview = buildList {
+        add("Duration  ${seconds / 60} min ${seconds % 60} s")
+        session.distanceKm?.takeIf { session.distanceCoverageSeconds > 0 }?.let { add("Distance recorded  ${it.fmt()} km") }
+        performance?.maximumSpeedKmh?.let { add("Top speed  ${it.fmt()} km/h") }
+        sessionMetrics?.mileage?.takeIf { metricsReady }?.let { add("Fuel economy  ${it.label()}") }
+        performance?.maximumCoolantC?.let { add("Peak coolant temperature  ${it.fmt()} °C") }
+        if (metricsReady && performance?.maximumSpeedKmh == null && session.distanceCoverageSeconds <= 0) {
+            add("No usable speed readings. Speed and distance could not be calculated.")
+        }
+    }.joinToString("\n")
+    val ready = metricsReady && evidence != null
+    val pdfText = reportText?.takeIf { ready }?.let {
+        "Trip #${session.id}    •    ${DateFormat.getDateTimeInstance().format(Date(session.startTimeUtc))}\n\n$overview\n\n" +
+            sessionMetrics?.sections?.entries.orEmpty().joinToString("\n\n") { (title, body) -> "• $title\n${body.trim()}" }
+    }
+    Dialog(onDismissRequest = { if (fullReport) showReport(false) else onDismiss() }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         Card(
             modifier = Modifier.fillMaxSize(),
             colors = CardDefaults.cardColors(containerColor = Night),
             shape = RoundedCornerShape(18.dp)
         ) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Trip #${session.id}", color = palette.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Trip #${session.id}", color = palette.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        Text("${session.status} • ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(session.startTimeUtc))}",
+                            color = MutedText, fontSize = 13.sp)
+                    }
                     TextButton(onClick = onDismiss) { Text("Close") }
                 }
                 evidence?.let { rows ->
@@ -189,17 +217,16 @@ internal fun SessionDetailDialog(session: RecordingSessionEntity, onDismiss: () 
                     Text(version?.let { "Recorded with AutoDiag $it" } ?: "Earlier recording · version unknown",
                         color = MutedText, fontSize = 12.sp)
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(enabled = samples.isNotEmpty(), onClick = { exportLauncher.launch("autodiag-session-${session.id}.csv") }) {
-                        Text("Export raw CSV")
+                if (!fullReport) {
+                    Text(if (ready) overview else "Preparing trip summary…", color = palette.text, fontSize = 14.sp)
+                    TripActions(session.id, pdfText, samples.isNotEmpty(), onReport = { showReport(true) },
+                        onCsv = { exportLauncher.launch("autodiag-session-${session.id}.csv") }) {
+                        ShareReport(session, summaries, reportText.takeIf { ready }, samples, evidence.orEmpty())
                     }
-                    ShareReport(session, summaries, reportText, samples, evidence.orEmpty())
+                    exportMessage?.let { Text(it, color = Electric) }
+                    return@Column
                 }
-                exportMessage?.let { Text(it, color = Electric) }
-                Text(
-                    "${session.status} • ${DateFormat.getDateTimeInstance().format(Date(session.startTimeUtc))}",
-                    color = MutedText
-                )
+                TextButton(onClick = { showReport(false) }) { Text("Back to trip summary") }
                 if (metricsReady && evidence != null) {
                     sessionMetrics?.sections?.forEach { (heading, body) ->
                         Text(heading, color = Electric, fontWeight = FontWeight.Bold)
@@ -494,22 +521,22 @@ private fun ShareReport(
     var attach by remember { mutableStateOf(false) }
     var preparing by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
-    OutlinedButton(enabled = reportText != null && summaries.isNotEmpty(), onClick = {
+    AnalyzeButton(reportText != null && summaries.isNotEmpty()) {
         attach = false
         failure = null
-        preview = buildString {
+        preview = privateSummary(buildString {
             appendLine("AutoDiag trip evidence")
             appendLine(reportText)
             summaries.forEach {
                 val detail = it.statusSummary ?: "min ${it.minimum.fmt()}, mean ${it.mean.fmt()}, max ${it.maximum.fmt()} ${it.unit}"
                 appendLine("${it.pid} ${it.name}: $detail (n=${it.sampleCount})")
             }
-        }
-    }) { Text("Share report") }
+        })
+    }
     preview?.let { prompt ->
-        AlertDialog(onDismissRequest = { if (!preparing) preview = null }, title = { Text("Share report") },
+        AlertDialog(onDismissRequest = { if (!preparing) preview = null }, title = { Text("Review before sharing") },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Choose an app to share this summary. Its privacy terms apply. Review before sending.\n")
+                Text("Choose an AI app to analyze this report or share it with another app. Its privacy terms apply.\n")
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     androidx.compose.material3.Checkbox(checked = attach, enabled = !preparing, onCheckedChange = { attach = it })
                     Text("Attach full CSV · ${samples.size} samples")

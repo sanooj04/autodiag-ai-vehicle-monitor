@@ -16,6 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MaintenanceEntity::class,
         RecordingSessionEntity::class,
         RecordingEvidence::class,
+        FillUp::class,
         TelemetrySampleEntity::class,
         DiagnosticScanEntity::class,
         MaintenanceScheduleEntity::class,
@@ -23,10 +24,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         VehicleServiceEventEntity::class,
         VehicleAbnormalityEventEntity::class
     ],
-    version = 5,
-    exportSchema = false
+    version = 6,
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
+    abstract fun fuelDao(): FuelDao
     abstract fun tripDao(): TripDao
     abstract fun sensorDao(): SensorDao
     abstract fun vehicleDao(): VehicleDao
@@ -203,16 +205,32 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE IF NOT EXISTS fill_ups (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, vehicleId TEXT NOT NULL,
+                    recordedAt INTEGER NOT NULL, km REAL NOT NULL, liters REAL NOT NULL,
+                    price REAL NOT NULL, currency TEXT NOT NULL, full INTEGER NOT NULL, indicated REAL)""")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_fill_ups_vehicleId ON fill_ups(vehicleId)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
+                INSTANCE?.let { return@synchronized it }
                 val instance = Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
                     "autodiag_database"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addCallback(object : RoomDatabase.Callback() {
+                        override fun onOpen(db: SupportSQLiteDatabase) {
+                            db.execSQL("UPDATE recording_sessions SET status='interrupted', endTimeUtc=startTimeUtc+durationMillis WHERE status='recording'")
+                        }
+                    }).build()
                 INSTANCE = instance
                 instance
             }

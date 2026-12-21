@@ -4,3 +4,12 @@ build/
 app/build/
 local.properties
 *.apk
+*.aab
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+*.log
+.codex-attachments/
+.artifacts/
+.kotlin/

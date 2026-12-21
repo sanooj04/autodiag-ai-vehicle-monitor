@@ -1,5 +1,7 @@
 package com.autodiagi.vehiclemonitor.ui.screens
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import com.autodiagi.vehiclemonitor.ui.*
 
 import android.Manifest
@@ -49,8 +51,8 @@ fun DiagnosticsScreen() {
     val context = LocalContext.current
     val profile by remember(context) {
         com.autodiagi.vehiclemonitor.data.AppDatabase.getDatabase(context).vehicleDao().getVehicleProfile()
-    }.collectAsState(null)
-    val rawState by ObdForegroundService.state.collectAsState()
+    }.collectAsStateWithLifecycle(null)
+    val rawState by ObdForegroundService.state.collectAsStateWithLifecycle()
     val state = rawState.forVehicle(profile?.id)
     var ipAddress by remember { mutableStateOf(ObdForegroundService.DEFAULT_ADDRESS) }
     var port by remember { mutableStateOf(ObdForegroundService.DEFAULT_PORT.toString()) }
@@ -256,7 +258,8 @@ fun DiagnosticsScreen() {
                     ) {
                         Text(dtc.code, color = palette.text, fontWeight = FontWeight.Bold)
                         Text(
-                            "${dtcCategory(dtc.code)} • ${dtc.mode.label} • ${dtc.ecu ?: "ECU not identified"}",
+                            "${dtcCategory(dtc.code)} • ${dtc.mode.label} • ${dtc.ecu ?: "ECU not identified"}\n" +
+                                com.autodiagi.vehiclemonitor.obd.codeMeaning(dtc.code),
                             color = MutedText
                         )
                     }

@@ -1,17 +1,21 @@
 # AutoDiag AI — Store Listing
 
 ## App Name
-AutoDiag AI: Vehicle Health Monitor
+AutoDiag AI · OBD-II Monitor
 
 ## Short Description
-Know your car. Before it breaks. Personal vehicle health monitoring & predictive maintenance.
+Read OBD-II data, log drives and review vehicle health and fuel use.
 
 ## Full Description
-AutoDiag AI is an intelligent personal vehicle health monitoring and predictive maintenance platform. Connect your Wi-Fi or Bluetooth ELM327 OBD-II adapter to continuously monitor vehicle behavior, track automatic journeys, calculate fuel efficiency, learn your vehicle's personal baseline, and receive evidence-based maintenance suggestions.
+Connect a compatible Wi-Fi or Bluetooth Classic ELM327 adapter to a compatible OBD-II vehicle. Save vehicles in Garage, watch live gauges, record journeys and review evidence from each drive. Analyze saved data offline. Choose whether to send a previewed report to an external app, including an AI app. No AutoDiag account is required.
 
 Features:
 - Live sensor telemetry (RPM, Speed, Coolant Temp, MAF, MAP, Voltage)
 - Automatic trip recording & mileage tracking (km/L)
 - Personal vehicle baseline learning & anomaly detection
 - Evidence-based maintenance recommendations
-- Dark-mode automotive Material 3 digital cockpit interface
+- Light and dark cockpit themes and a landscape instrument cluster
+- Fuel purchases, maintenance reminders and encrypted database backups
+- Optional one-time Pro upgrade for multi-tank comparisons
+
+Available readings depend on the vehicle and adapter. Some fuel values are estimates. TPMS requires a compatible documented configuration. Reports support inspection and do not certify vehicle safety. Set up the app while parked.

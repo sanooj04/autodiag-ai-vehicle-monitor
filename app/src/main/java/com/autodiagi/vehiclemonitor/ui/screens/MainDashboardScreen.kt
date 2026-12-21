@@ -1,5 +1,7 @@
 package com.autodiagi.vehiclemonitor.ui.screens
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import com.autodiagi.vehiclemonitor.ui.*
 
 import android.os.SystemClock
@@ -60,10 +62,10 @@ private const val HOME_READING_MAX_AGE_MS = 5_000L
 fun MainDashboardScreen(navController: NavController) {
     val context = LocalContext.current
     val database = remember(context) { AppDatabase.getDatabase(context) }
-    val profile by database.vehicleDao().getVehicleProfile().collectAsState(null)
-    val allSessions by database.recordingSessionDao().getAllSessions().collectAsState(emptyList())
-    val allAlerts by database.vehicleAlertDao().getAllAlerts().collectAsState(emptyList())
-    val rawState by ObdForegroundService.state.collectAsState()
+    val profile by remember(database) { database.vehicleDao().getVehicleProfile() }.collectAsStateWithLifecycle(null)
+    val allSessions by remember(database, profile?.id) { database.recordingSessionDao().savedFor(profile?.id) }.collectAsStateWithLifecycle(emptyList())
+    val allAlerts by remember(database) { database.vehicleAlertDao().getAllAlerts() }.collectAsStateWithLifecycle(emptyList())
+    val rawState by ObdForegroundService.state.collectAsStateWithLifecycle()
     val obdState = rawState.forVehicle(profile?.id)
     val prefs = remember { context.getSharedPreferences("live", 0) }
     val favoriteKey = "favorites/${profile?.id ?: "unassigned"}"

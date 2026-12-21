@@ -4,11 +4,11 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothSocket
-import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -45,7 +45,13 @@ class BluetoothClassicTransport(private val bluetoothAdapter: BluetoothAdapter?)
             val tmpSocket = device.createRfcommSocketToServiceRecord(SPP_UUID)
             pendingSocket = tmpSocket
             bluetoothAdapter.cancelDiscovery()
-            tmpSocket.connect()
+            kotlinx.coroutines.coroutineScope {
+                val timeout = launch(Dispatchers.IO) {
+                    delay(12000)
+                    runCatching { tmpSocket.close() }
+                }
+                try { tmpSocket.connect() } finally { timeout.cancel() }
+            }
             socket = tmpSocket
             inputStream = tmpSocket.inputStream
             outputStream = tmpSocket.outputStream
@@ -82,6 +88,7 @@ class BluetoothClassicTransport(private val bluetoothAdapter: BluetoothAdapter?)
     }
 
     override suspend fun sendCommand(command: String): String = commandMutex.withLock {
+        require(allowedAdapterRequest(command)) { "Unsupported OBD/ELM command" }
         withContext(Dispatchers.IO) {
             if (!connected.get() || outputStream == null || inputStream == null) {
                 throw IllegalStateException("Not connected to Bluetooth device")
@@ -89,22 +96,7 @@ class BluetoothClassicTransport(private val bluetoothAdapter: BluetoothAdapter?)
             val output = outputStream ?: throw IllegalStateException("Not connected to Bluetooth device")
             val input = inputStream ?: throw IllegalStateException("Not connected to Bluetooth device")
             try {
-            output.write("$command\r".toByteArray(Charsets.US_ASCII))
-            output.flush()
-
-            val responseBuffer = StringBuilder()
-            val deadline = SystemClock.elapsedRealtime() + 4000L
-            while (SystemClock.elapsedRealtime() < deadline) {
-                if (input.available() > 0) {
-                    val nextByte = input.read()
-                    if (nextByte < 0) throw IllegalStateException("Bluetooth adapter closed the connection")
-                    if (nextByte.toChar() == '>') return@withContext responseBuffer.toString().trim()
-                    responseBuffer.append(nextByte.toChar())
-                } else {
-                    delay(10)
-                }
-            }
-            throw java.net.SocketTimeoutException("Timed out waiting for the ELM327 prompt")
+                elmExchange(input, output, command)
             } catch (failure: Exception) {
                 withContext(kotlinx.coroutines.NonCancellable) { disconnect() }
                 throw failure

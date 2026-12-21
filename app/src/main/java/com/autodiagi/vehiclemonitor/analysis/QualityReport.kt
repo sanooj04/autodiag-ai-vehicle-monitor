@@ -95,6 +95,11 @@ fun qualityReport(samples: List<TelemetrySampleEntity>, evidence: List<Recording
         val last = evidence.filter { it.command == mode.request || it.command.startsWith("request/") && it.command.endsWith("/" + mode.request) }
             .maxByOrNull { it.elapsedRealtimeMillis }
         val result = last?.let { DiagnosticParser.parse(it.rawResponse, mode) }
+        if (mode == DiagnosticMode.PERMANENT && last?.rawResponse?.trim().equals("NO DATA", true))
+            return@joinToString "Permanent · no ECU reply (support unknown)"
+        if (last?.summary?.startsWith("PARTIAL") == true || last?.summary?.startsWith("Partial ECU coverage") == true)
+            return@joinToString "${mode.label} · partial ECU coverage · " +
+                (result as? DiagnosticScanResult.Success)?.codes.orEmpty().joinToString { it.code }.ifEmpty { "no codes from responding ECUs" }
         val codes = (result as? DiagnosticScanResult.Success)?.codes.orEmpty().map { "${it.code} [${it.ecu ?: "ECU unknown"}]" }
         val state = ReportQuality.scanState(last != null, last?.summary?.startsWith("UNSUPPORTED") == true ||
             (result as? DiagnosticScanResult.Failed)?.reason?.startsWith("Unsupported") == true,

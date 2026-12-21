@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -16,7 +15,6 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.net.SocketTimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 
 class WifiTcpTransport(private val context: Context? = null) : ObdTransport {
@@ -39,16 +37,16 @@ class WifiTcpTransport(private val context: Context? = null) : ObdTransport {
                 throw IOException("Connect to the adapter's Wi-Fi network before starting TCP")
             }
             val candidate = network?.socketFactory?.createSocket() ?: Socket()
+            socket = candidate
             candidate.connect(InetSocketAddress(address.trim(), port), CONNECT_TIMEOUT_MILLIS)
             candidate.soTimeout = READ_TIMEOUT_MILLIS
-            socket = candidate
             inputStream = candidate.getInputStream()
             outputStream = candidate.getOutputStream()
             connected.set(true)
             _connectionState.value = ConnectionState.CONNECTED_ADAPTER
             true
         } catch (cancelled: CancellationException) {
-            disconnect()
+            withContext(kotlinx.coroutines.NonCancellable) { disconnect() }
             throw cancelled
         } catch (_: Exception) {
             disconnect()
@@ -72,27 +70,13 @@ class WifiTcpTransport(private val context: Context? = null) : ObdTransport {
 
     override suspend fun sendCommand(command: String): String = commandMutex.withLock {
         withContext(Dispatchers.IO) {
-            require(isAllowedCommand(command)) { "Unsupported OBD/ELM command" }
+            require(allowedAdapterRequest(command)) { "Unsupported OBD/ELM command" }
             val output = outputStream ?: throw IllegalStateException("Not connected to an OBD adapter")
             val input = inputStream ?: throw IllegalStateException("Not connected to an OBD adapter")
             if (!connected.get()) throw IllegalStateException("Not connected to an OBD adapter")
 
             try {
-                output.write("$command\r".toByteArray(Charsets.US_ASCII))
-                output.flush()
-                val response = StringBuilder()
-                val deadline = SystemClock.elapsedRealtime() + READ_TIMEOUT_MILLIS.toLong()
-                while (SystemClock.elapsedRealtime() < deadline) {
-                    if (input.available() > 0) {
-                        val nextByte = input.read()
-                        if (nextByte < 0) throw IOException("Adapter closed the connection")
-                        if (nextByte.toChar() == '>') return@withContext response.toString().trim()
-                        response.append(nextByte.toChar())
-                    } else {
-                        delay(10)
-                    }
-                }
-                throw SocketTimeoutException("Timed out waiting for the ELM327 prompt")
+                elmExchange(input, output, command)
             } catch (exception: Exception) {
                 withContext(kotlinx.coroutines.NonCancellable) { disconnect() }
                 throw exception
@@ -108,14 +92,6 @@ class WifiTcpTransport(private val context: Context? = null) : ObdTransport {
         return connectivityManager.allNetworks.firstOrNull { network ->
             connectivityManager.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         }
-    }
-
-    private fun isAllowedCommand(command: String): Boolean {
-        val normalized = command.trim().uppercase()
-        return normalized in setOf("ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATH1", "ATSP0", "ATDPN", "ATI", "03", "04", "07", "0A", "0200", "0600") ||
-            normalized.matches(Regex("0[16][0-9A-F]{2}")) ||
-            normalized.matches(Regex("22[0-9A-F]{4}")) ||
-            normalized.matches(Regex("09(?:00|02)"))
     }
 
     private companion object {

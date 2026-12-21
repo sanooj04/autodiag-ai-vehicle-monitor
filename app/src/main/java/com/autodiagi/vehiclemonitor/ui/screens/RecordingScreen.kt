@@ -1,5 +1,7 @@
 package com.autodiagi.vehiclemonitor.ui.screens
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -41,10 +43,10 @@ fun TripHistoryScreen(nav: NavController, recorder: Boolean = false) {
     val context = LocalContext.current
     val db = remember(context) { AppDatabase.getDatabase(context) }
     val dao = db.telemetryDao()
-    val sessions by remember(db) { db.recordingSessionDao().getAllSessions() }.collectAsState(emptyList())
-    val profiles by remember(db) { db.vehicleDao().getAllVehicleProfiles() }.collectAsState(emptyList())
+    val sessions by remember(db) { db.recordingSessionDao().getAllSessions() }.collectAsStateWithLifecycle(emptyList())
+    val profiles by remember(db) { db.vehicleDao().getAllVehicleProfiles() }.collectAsStateWithLifecycle(emptyList())
     val vehicle = profiles.firstOrNull { it.isSelected }
-    val rawState by ObdForegroundService.state.collectAsState()
+    val rawState by ObdForegroundService.state.collectAsStateWithLifecycle()
     val state = rawState.forVehicle(vehicle?.id)
     val connected = state.connectionState == ConnectionState.ECU_CONNECTED
     var allVehicles by rememberSaveable(vehicle?.id) { mutableStateOf(false) }
@@ -55,13 +57,14 @@ fun TripHistoryScreen(nav: NavController, recorder: Boolean = false) {
         withContext(Dispatchers.IO) {
             saved.associate { trip ->
                 val rows = dao.performanceSamples(trip.id)
-                trip.id to (SessionPerformanceCalculator.calculate(rows) to matchedEconomy(rows, trip.durationMillis, allowPartial = !recorder))
+                trip.id to (SessionPerformanceCalculator.calculate(rows) to matchedEconomy(rows, trip.durationMillis, allowPartial = true))
             }
         }
     }
     val qualifying = saved.filter { vehicle != null && it.vehicleId == vehicle.id && it.status == "completed" }
         .mapNotNull { records[it.id] }
     var selected by rememberSaveable { mutableStateOf<Long?>(null) }
+    var removing by remember { mutableStateOf<RecordingSessionEntity?>(null) }
     var pendingStop by rememberSaveable { mutableStateOf<Long?>(null) }
     var exporting by rememberSaveable { mutableStateOf<Long?>(null) }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
@@ -137,17 +140,31 @@ fun TripHistoryScreen(nav: NavController, recorder: Boolean = false) {
                 Card(colors = CardDefaults.cardColors(containerColor = Panel), border = BorderStroke(1.dp, Edge)) {
                     Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Performance benchmarks", fontWeight = FontWeight.Bold)
+                        val benchmarks = TripBenchmarks(qualifying)
                         Text(vehicle?.let { "${it.make} ${it.model} · ${qualifying.size} completed" }
                             ?: "Select a vehicle in Garage", color = MutedText, fontSize = 12.sp)
                         Metrics(listOf(
-                            "0–100 km/h" to qualifying.mapNotNull { it.first.zeroTo100Seconds }.minOrNull()?.let { "%.2f s".format(it) },
+                            "0–100 km/h" to (benchmarks.sprint?.let { "%.2f s".format(it) } ?: "No run"),
                             "Peak RPM" to qualifying.mapNotNull { it.first.peakRpm }.maxOrNull()?.toInt()?.toString(),
                             "Peak load" to qualifying.mapNotNull { it.first.peakLoadPercent }.maxOrNull()?.let { "%.0f%%".format(it) }
                         ))
                         Metrics(listOf(
-                            "Top speed" to qualifying.mapNotNull { it.first.maximumSpeedKmh }.maxOrNull()?.let { "${it.toInt()} km/h" },
-                            "Best mileage" to qualifying.mapNotNull { it.second }.filter { it.distance > 0 }.maxByOrNull { it.kmPerLiter }?.label()
+                            "Top speed" to benchmarks.peak?.let { "${it.toInt()} km/h" },
+                            "Best mileage" to (benchmarks.best?.label() ?: "Not enough data")
                         ))
+                        if (qualifying.isNotEmpty()) benchmarks.sprintNote?.let { note ->
+                            Text(note, color = MutedText, fontSize = 12.sp)
+                            benchmarks.shortSprint?.let { Text("Best 0–60 km/h · %.2f s".format(it), color = Electric) }
+                        }
+                        if (qualifying.isNotEmpty() && benchmarks.best == null) {
+                            benchmarks.partial?.let { partial ->
+                                Text("Partial economy · %.2f km/L".format(partial.kmPerLiter) +
+                                    (if (partial.estimated) " est." else "") + " · ${partial.partialPercent}% of one trip",
+                                    color = Electric, fontSize = 13.sp)
+                            }
+                            Text("Best mileage requires matching speed and fuel readings for at least 80% of a trip and 0.10 km of covered distance.",
+                                color = MutedText, fontSize = 12.sp)
+                        }
                     }
                 }
             }
@@ -184,7 +201,7 @@ fun TripHistoryScreen(nav: NavController, recorder: Boolean = false) {
                             Text(name(trip), fontWeight = FontWeight.Bold)
                             Text(trip.date(), color = MutedText, fontSize = 12.sp)
                             if (recorder) {
-                                val count by remember(trip.id) { dao.observeSessionSampleCount(trip.id) }.collectAsState(0L)
+                                val count by remember(trip.id) { dao.observeSessionSampleCount(trip.id) }.collectAsStateWithLifecycle(0L)
                                 Text("$count samples · ${trip.duration()} · ${trip.status}", color = MutedText, fontSize = 12.sp)
                             }
                         }
@@ -193,19 +210,26 @@ fun TripHistoryScreen(nav: NavController, recorder: Boolean = false) {
                         else Text(trip.status.replaceFirstChar { it.uppercase() }, fontSize = 12.sp,
                             color = if (trip.status == "completed") palette.positive else palette.warning)
                     }
+                    if (recorder) TextButton(enabled = exporting == null, onClick = { removing = trip }) {
+                        Text("Delete recording", color = palette.critical)
+                    }
                     if (!recorder) {
                         Metrics(listOf(
                             "Distance" to trip.distanceKm?.let { "%.2f km".format(it) },
                             "Duration" to trip.duration(),
-                            "Economy" to record?.second?.label(),
+                            (if (record?.second?.partialPercent != null) "Partial" else "Economy") to
+                                record?.second?.let { "%.2f km/L".format(it.kmPerLiter) },
                             "Max speed" to record?.first?.maximumSpeedKmh?.let { "${it.toInt()} km/h" }
                         ))
                         val note = when {
                             record == null -> "Calculating trip metrics…"
                             record.first.maximumSpeedKmh == null -> "No valid speed samples"
                             record.first.maximumSpeedKmh == 0.0 -> "Stationary session · economy requires distance"
-                            record.second == null -> "Insufficient overlapping speed and fuel data"
-                            record.second?.partialPercent != null -> "Partial economy · covers ${record.second?.partialPercent}% of the session"
+                            record.second == null -> "Too few matching speed and fuel readings for trip economy."
+                            record.second?.partialPercent != null ->
+                                (if (record.second?.estimated == true) "Estimated" else "Measured") +
+                                    " over ${record.second?.partialPercent}% of the trip · excluded from best mileage"
+                            record.second?.estimated == true -> "Economy estimated from airflow"
                             else -> null
                         }
                         if (note != null) Text(note, color = MutedText, fontSize = 12.sp)
@@ -213,6 +237,24 @@ fun TripHistoryScreen(nav: NavController, recorder: Boolean = false) {
                 }
             }
         }
+    }
+    removing?.let { trip ->
+        AlertDialog(onDismissRequest = { removing = null }, title = { Text("Delete recording #${trip.id}?") },
+            text = { Text("Permanently delete its samples, diagnostic evidence and abnormality events. Export a CSV first if needed.") },
+            confirmButton = { TextButton(onClick = {
+                removing = null
+                scope.launch {
+                    try {
+                        db.recordingSessionDao().deleteSaved(trip.id, trip.vehicleId)
+                        withContext(Dispatchers.IO) {
+                            java.io.File(context.cacheDir, "recording-exports/autodiag-session-${trip.id}.csv").delete()
+                        }
+                        message = "Recording deleted"
+                    }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { message = "Deletion failed. Recording retained." }
+                }
+            }) { Text("Delete") } }, dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } })
     }
     saved.firstOrNull { it.id == selected }?.let { trip ->
         SessionDetailDialog(trip) { selected = null }
@@ -254,9 +296,14 @@ private fun RecorderPanel(state: ObdServiceState, active: RecordingSessionEntity
                 Column(Modifier.weight(1f)) {
                     Text(if (recording) "Recording live telemetry" else "Telemetry recorder", fontWeight = FontWeight.Bold)
                     if (active != null) {
-                        val count by remember(active.id) { dao.observeSessionSampleCount(active.id) }.collectAsState(0L)
+                        val count by remember(active.id) { dao.observeSessionSampleCount(active.id) }.collectAsStateWithLifecycle(0L)
                         Text("$count samples · ${active.duration()}$rate", color = MutedText, fontSize = 12.sp)
-                    } else Text(if (connected) "Ready to record" else "Connect an OBD-II adapter to start", color = MutedText)
+                    } else Text(when {
+                        state.lowStorage -> "Low storage · free space to record"
+                        state.manualRecordingRequested -> "Waiting for a valid reading"
+                        connected -> "Ready to record"
+                        else -> "Connect an OBD-II adapter to start"
+                    }, color = MutedText)
                 }
                 if (recording) Text("● REC", color = recordingRed, fontWeight = FontWeight.Bold)
             }
@@ -274,7 +321,7 @@ private fun RecorderPanel(state: ObdServiceState, active: RecordingSessionEntity
                 drawCircle(plot.accent, 4.dp.toPx(), point(history.last()))
             }
             Button(onClick = onAction, modifier = Modifier.fillMaxWidth(),
-                enabled = !busy && (recording || (connected && !state.scanInProgress && !state.manualRecordingRequested)),
+                enabled = !busy && (recording || (connected && !state.lowStorage && !state.scanInProgress && !state.manualRecordingRequested)),
                 colors = ButtonDefaults.buttonColors(containerColor = if (recording) recordingRed else Electric, contentColor = Night)) {
                 Text(when {
                     busy -> "Saving…"

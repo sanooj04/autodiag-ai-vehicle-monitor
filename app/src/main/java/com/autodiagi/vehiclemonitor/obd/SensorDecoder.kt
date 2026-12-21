@@ -50,6 +50,7 @@ object SensorDecoder {
         "012D" to SensorDefinition("EGR Error", "%", 1) { a, _, _, _ -> (a - 128f) * (100f / 128f) },
         "012E" to SensorDefinition("Evaporative Purge", "%", 1) { a, _, _, _ -> percent(a) },
         "012F" to SensorDefinition("Fuel Tank Level", "%", 1) { a, _, _, _ -> percentByte(a) },
+        "0130" to SensorDefinition("Warm-ups Since Codes Cleared", "count", 1) { a, _, _, _ -> a.toFloat() },
         "0131" to SensorDefinition("Distance Since Codes Cleared", "km", 2) { a, b, _, _ -> (a * 256f + b) },
         "0133" to SensorDefinition("Barometric Pressure", "kPa", 1) { a, _, _, _ -> a.toFloat() },
         "0142" to SensorDefinition("Control Module Voltage", "V", 2) { a, b, _, _ -> (a * 256f + b) / 1000f },

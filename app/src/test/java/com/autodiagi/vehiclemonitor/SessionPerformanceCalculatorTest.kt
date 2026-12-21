@@ -2,12 +2,31 @@ package com.autodiagi.vehiclemonitor
 
 import com.autodiagi.vehiclemonitor.analysis.SessionPerformanceCalculator
 import com.autodiagi.vehiclemonitor.analysis.matchedEconomy
+import com.autodiagi.vehiclemonitor.analysis.TripBenchmarks
+import com.autodiagi.vehiclemonitor.analysis.TripEconomy
 import com.autodiagi.vehiclemonitor.data.TelemetrySampleEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SessionPerformanceCalculatorTest {
+    @Test fun partialEconomyAndShortRunsStaySeparateFromPersonalBests() {
+        val drive = SessionPerformanceCalculator.calculate(listOf(speedSample(0,0.0),
+            speedSample(4000,60.0),speedSample(8000,96.0)))
+        val partial = TripEconomy(0.712,0.1,true,4)
+        val stats = TripBenchmarks(listOf(drive to partial, drive to null))
+        assertNull(stats.sprint)
+        assertEquals(4.0, stats.shortSprint!!, 0.001)
+        assertNull(stats.best)
+        assertEquals(7.12, stats.partial!!.kmPerLiter, 0.001)
+        val full = TripEconomy(6.0,1.0,false)
+        val next = TripBenchmarks(listOf(drive to partial, drive to full,
+            drive.copy(zeroTo100Seconds = 10.5) to partial.copy(partialPercent = 25)))
+        assertEquals(full, next.best)
+        assertEquals(25, next.partial?.partialPercent)
+        assertEquals(10.5, next.sprint!!, 0.001)
+        assertNull(next.sprintNote)
+    }
     @Test fun mixedRespondersPreserveSpeedAndPartialEconomyWithoutBenchmark() {
         val rows = (0L..12000L step 1000L).flatMap {
             listOf(speedSample(it, 60.0).copy(ecuId = "18DAF111"), sample(it,"015E",4.0))

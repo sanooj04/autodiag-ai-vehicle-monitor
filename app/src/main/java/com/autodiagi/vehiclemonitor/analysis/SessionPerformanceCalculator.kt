@@ -23,6 +23,23 @@ data class SessionPerformance(
     val eightyToOneHundredTwentySeconds: Double?
 )
 
+internal class TripBenchmarks(completed: List<Pair<SessionPerformance, TripEconomy?>>) {
+    val sprint = completed.mapNotNull { it.first.zeroTo100Seconds }.minOrNull()
+    val shortSprint = completed.mapNotNull { it.first.zeroTo60Seconds }.minOrNull()
+    val peak = completed.mapNotNull { it.first.maximumSpeedKmh }.maxOrNull()
+    private val economy = completed.mapNotNull { it.second }.filter {
+        it.distance >= 0.1 && it.liters > 0 && it.kmPerLiter.isFinite()
+    }
+    val best = economy.filter { it.partialPercent == null }.maxByOrNull { it.kmPerLiter }
+    val partial = economy.filter { it.partialPercent != null }.maxByOrNull { it.partialPercent!! }
+    val sprintNote = when {
+        sprint != null -> null
+        peak == null -> "No speed readings recorded."
+        peak < 100 -> "0–100 unavailable · highest recorded speed was ${peak.toInt()} km/h."
+        else -> "No continuous 0–100 run from rest on one speed source."
+    }
+}
+
 object SessionPerformanceCalculator {
     private const val MAX_CONTIGUOUS_GAP_MILLIS = 5_000L
 
@@ -106,6 +123,8 @@ object SessionPerformanceCalculator {
         for (index in 1 until samples.size) {
             val previous = samples[index - 1]
             val current = samples[index]
+            // A source transition can introduce a step. Do not time acceleration across it.
+            if (current.ecuId != previous.ecuId) continue
             val interval = current.elapsedRealtimeMillis - previous.elapsedRealtimeMillis
             if (interval !in 1..MAX_CONTIGUOUS_GAP_MILLIS) continue
             if (previous.value > fromKmh || current.value < fromKmh || current.value <= previous.value) continue
@@ -123,6 +142,7 @@ object SessionPerformanceCalculator {
             for (endIndex in index + 1 until samples.size) {
                 val beforeEnd = samples[endIndex - 1]
                 val end = samples[endIndex]
+                if (beforeEnd.ecuId != end.ecuId) break
                 val endInterval = end.elapsedRealtimeMillis - beforeEnd.elapsedRealtimeMillis
                 if (endInterval !in 1..MAX_CONTIGUOUS_GAP_MILLIS) break
                 if (beforeEnd.value <= toKmh && end.value >= toKmh && end.value > beforeEnd.value) {
@@ -152,7 +172,13 @@ internal fun series(samples: List<TelemetrySampleEntity>, pid: String): List<Tel
             else -> true
         }
     }
-    if (rows.map { it.ecuId }.distinct().size > 1) return emptyList()
+    if (rows.map { it.sessionId to it.vehicleId }.distinct().size > 1) return emptyList()
+    val sources = rows.map { it.ecuId }.toSet()
+    if (sources.size > 1) {
+        if (pid !in setOf("010D", "010C", "0105", "0142")) return emptyList()
+        if (!sources.all { it?.matches(Regex("7E[89A-F]")) == true } &&
+            !sources.all { it?.matches(Regex("18DAF1[0-9A-F]{2}")) == true }) return emptyList()
+    }
     return rows.groupBy { it.elapsedRealtimeMillis }.values.mapNotNull { group ->
         group.first().takeIf { row -> group.all { it.value == row.value } }
     }.sortedBy { it.elapsedRealtimeMillis }
@@ -203,9 +229,10 @@ private fun overlap(speed: List<TelemetrySampleEntity>, flow: List<TelemetrySamp
 fun matchedEconomy(samples: List<TelemetrySampleEntity>, durationMs: Long = 0L,
     allowPartial: Boolean = false): TripEconomy? {
     if (samples.map { it.sessionId }.distinct().size != 1) return null
-    // Keep each stream continuous within one responder. Never sum parallel ECU reports.
-    fun streams(pid: String) = samples.filter { it.pid == pid }.groupBy { it.ecuId }.values
-        .map { series(it, pid) }.filter { it.size >= 2 }
+    // Speed is vehicle-wide. Fuel streams must still belong to one provider.
+    fun streams(pid: String) = (if (pid == "010D") listOf(series(samples, pid))
+        else samples.filter { it.pid == pid }.groupBy { it.ecuId }.values.map { series(it, pid) })
+        .filter { it.size >= 2 }
     val speeds = streams("010D")
     val start = speeds.minOfOrNull { it.first().elapsedRealtimeMillis } ?: return null
     val duration = maxOf(durationMs, speeds.maxOf { it.last().elapsedRealtimeMillis } - start)

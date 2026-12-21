@@ -6,7 +6,7 @@ package com.autodiagi.vehiclemonitor.diagnostics
  */
 object ReportQuality {
     enum class ReplyStatus {
-        DECODED, RAW_ONLY, NO_DATA, TIMEOUT, MALFORMED, UNSUPPORTED,
+        DECODED, RAW_ONLY, NO_DATA, TIMEOUT, MALFORMED, UNSUPPORTED, PARTIAL,
         NEGATIVE_RESPONSE, TRANSPORT_ERROR, ADAPTER_ERROR, CANCELLED
     }
 

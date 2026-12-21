@@ -1,5 +1,7 @@
 package com.autodiagi.vehiclemonitor.ui.screens
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
@@ -34,6 +36,14 @@ private fun ObdServiceState.airflowEstimate(now: Long): TimedSensorReading? {
     val rpm = row("010C")?.takeIf { it.reading.value > 0 } ?: return null
     fun paired(pid: String) = row(pid)?.takeIf { it.ecuId == rpm.ecuId &&
         abs(it.elapsedRealtimeMillis - rpm.elapsedRealtimeMillis) <= 3000 }
+    val airFlow = row("0110")
+    val status = readings["Fuel system 1"] ?: row("0103")
+    if (airFlow != null && com.autodiagi.vehiclemonitor.service.runningForMaf(airFlow, status, rpm)) {
+        val rate = FuelEstimator.litersPerHourFromMaf(airFlow.reading.value.toDouble()) ?: return null
+        return airFlow.copy(reading = airFlow.reading.copy(pid = "EST-FUEL", value = rate.toFloat(), unit = "L/h"),
+            quality = "estimated_assumption")
+    }
+    if (airFlow != null && "0103" in supportedPids) return null
     val mixture = paired("0103")
     if ("0103" in supportedPids && mixture?.reading?.value != 2f) return null
     val maf = paired("0110")
@@ -196,7 +206,7 @@ private fun SignatureDial(scale: GaugeScale, unit: String, data: ClusterValue?, 
         high -> HighReading
         else -> accent
     }
-    Column(modifier.clickable(onClick = open).padding(horizontal = 2.dp),
+    Column(modifier.clickable(onClickLabel = "Open ${scale.name} history", onClick = open).padding(horizontal = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         Text(when {
             high -> "HIGH"
@@ -213,7 +223,7 @@ private fun SignatureDial(scale: GaugeScale, unit: String, data: ClusterValue?, 
 @Composable
 private fun Readout(title: String, data: ClusterValue?, unit: String, modifier: Modifier, open: () -> Unit) {
     Column(modifier.fillMaxHeight().background(Electric.copy(alpha = .065f), RoundedCornerShape(14.dp))
-        .clickable(enabled = data != null, onClick = open).padding(10.dp)) {
+        .clickable(enabled = data != null, onClickLabel = "Open $title history", onClick = open).padding(10.dp)) {
         Text(title + if (data?.held == true) " · last" else "", color = MutedText, fontSize = 12.sp)
         Text(if (data == null) "—" else "%.1f %s".format(data.value, unit),
             color = if (data == null || data.held) MutedText else Electric, fontWeight = FontWeight.Bold, fontSize = 18.sp)
@@ -376,8 +386,8 @@ internal fun LandscapeCluster() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val profiles by remember(context) {
         com.autodiagi.vehiclemonitor.data.AppDatabase.getDatabase(context).vehicleDao().getAllVehicleProfiles()
-    }.collectAsState(emptyList())
-    val rawState by ObdForegroundService.state.collectAsState()
+    }.collectAsStateWithLifecycle(emptyList())
+    val rawState by ObdForegroundService.state.collectAsStateWithLifecycle()
     val profile = profiles.firstOrNull { it.isSelected }
     val state = rawState.forVehicle(profile?.id)
     val vehicle = profile?.let { listOf(it.make.trim(), it.model.trim()).filter(String::isNotEmpty).joinToString(" ") }

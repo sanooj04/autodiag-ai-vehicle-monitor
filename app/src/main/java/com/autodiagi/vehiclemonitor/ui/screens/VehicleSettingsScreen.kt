@@ -1,5 +1,7 @@
 package com.autodiagi.vehiclemonitor.ui.screens
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import com.autodiagi.vehiclemonitor.ui.*
 
 import androidx.compose.foundation.background
@@ -59,18 +61,20 @@ import java.util.UUID
 @Composable
 fun VehicleSettingsScreen() {
     val context = LocalContext.current
+    val store = (context.applicationContext as com.autodiagi.vehiclemonitor.AutoDiagApp).store
+    val access by store.state.collectAsStateWithLifecycle()
     val database = remember(context) { AppDatabase.getDatabase(context) }
-    val profiles by database.vehicleDao().getAllVehicleProfiles().collectAsState(emptyList())
-    val selected by database.vehicleDao().getVehicleProfile().collectAsState(null)
+    val profiles by remember(database) { database.vehicleDao().getAllVehicleProfiles() }.collectAsStateWithLifecycle(emptyList())
+    val selected by remember(database) { database.vehicleDao().getVehicleProfile() }.collectAsStateWithLifecycle(null)
     val schedulesFlow = remember(selected?.id) {
         selected?.id?.let { database.maintenanceDao().getSchedules(it) } ?: flowOf(emptyList<MaintenanceScheduleEntity>())
     }
-    val schedules by schedulesFlow.collectAsState(emptyList())
+    val schedules by schedulesFlow.collectAsStateWithLifecycle(emptyList())
     val serviceHistoryFlow = remember(selected?.id) {
         selected?.id?.let { database.maintenanceDao().getVehicleServiceHistory(it) } ?: flowOf(emptyList<VehicleServiceEventEntity>())
     }
-    val serviceHistory by serviceHistoryFlow.collectAsState(emptyList())
-    val obdState by ObdForegroundService.state.collectAsState()
+    val serviceHistory by serviceHistoryFlow.collectAsStateWithLifecycle(emptyList())
+    val obdState by ObdForegroundService.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var editing by remember { mutableStateOf<VehicleProfileEntity?>(null) }
     var showEditor by remember { mutableStateOf(false) }
@@ -110,6 +114,7 @@ fun VehicleSettingsScreen() {
             )
         }
         item { AppearanceSelector() }
+        item { DataControls(database, !switchingEndsConnection) }
         operationError?.let { message ->
             item { Text(message, color = palette.warning) }
         }
@@ -186,6 +191,23 @@ fun VehicleSettingsScreen() {
                         }) { Text("Edit") }
                         TextButton(onClick = { deleteCandidate = profile }) { Text("Remove") }
                     }
+                }
+            }
+        }
+        selected?.let { car ->
+            item(key = "fuel-${car.id}") { FuelLedger(database,car.id,
+                access.allows(com.autodiagi.vehiclemonitor.billing.Feature.TANK_TREND)) }
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                    Text("AutoDiag Pro · one-time purchase", fontWeight = FontWeight.Bold)
+                    Text("Compare up to six full tanks. Your data, diagnostics and exports remain free.", color = MutedText)
+                    if (access.message.isNotBlank()) Text(access.message, color = MutedText)
+                    if (!access.ownsPro && !access.pending && access.price != null && context is android.app.Activity) {
+                        Button(onClick = { store.purchase(context) }) { Text("Unlock · ${access.price}") }
+                    }
+                    TextButton(onClick = { store.refresh() }) { Text("Restore purchases") }
                 }
             }
         }

@@ -1,5 +1,7 @@
 package com.autodiagi.vehiclemonitor.ui.screens
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import com.autodiagi.vehiclemonitor.ui.*
 
 import android.content.Intent
@@ -60,10 +62,10 @@ import com.autodiagi.vehiclemonitor.analysis.faultLines
 fun VehicleHealthScreen(navController: NavController) {
     val context = LocalContext.current
     val database = remember(context) { AppDatabase.getDatabase(context) }
-    val profile by database.vehicleDao().getVehicleProfile().collectAsState(null)
-    val sessions by database.recordingSessionDao().getAllSessions().collectAsState(emptyList())
-    val allAlerts by database.vehicleAlertDao().getAllAlerts().collectAsState(emptyList())
-    val rawState by ObdForegroundService.state.collectAsState()
+    val profile by remember(database) { database.vehicleDao().getVehicleProfile() }.collectAsStateWithLifecycle(null)
+    val sessions by remember(database, profile?.id) { database.recordingSessionDao().savedFor(profile?.id) }.collectAsStateWithLifecycle(emptyList())
+    val allAlerts by remember(database) { database.vehicleAlertDao().getAllAlerts() }.collectAsStateWithLifecycle(emptyList())
+    val rawState by ObdForegroundService.state.collectAsStateWithLifecycle()
     val obdState = rawState.forVehicle(profile?.id)
     val selectedId = profile?.id
     val matchingSessions = savedEvidence(sessions, selectedId)
@@ -78,6 +80,9 @@ fun VehicleHealthScreen(navController: NavController) {
         }
     }
     val evidence = report.orEmpty()
+    val idleTrend by reportState("", evidence) {
+        withContext(Dispatchers.Default) { com.autodiagi.vehiclemonitor.analysis.idleComparison(evidence) }
+    }
     val qualifying = evidence.filter { it.session.status == "completed" && it.warmIdle.isNotEmpty() }
     val warmIdleTripCount = qualifying.size
     val rpmSamples = qualifying.flatMap { it.warmIdle.takeLast(400) }.take(2000)
@@ -92,7 +97,7 @@ fun VehicleHealthScreen(navController: NavController) {
     val scansFlow = remember(selectedId) {
         selectedId?.let { database.diagnosticScanDao().getScansForVehicle(it) } ?: emptyFlow()
     }
-    val scans by scansFlow.collectAsState(emptyList())
+    val scans by scansFlow.collectAsStateWithLifecycle(emptyList())
     val dtcScans = scans.filter { it.mode in setOf("STORED", "PENDING", "PERMANENT") }
 
     val deepEvidence = scans.filter { it.mode !in setOf("STORED", "PENDING", "PERMANENT") }
@@ -100,7 +105,7 @@ fun VehicleHealthScreen(navController: NavController) {
     val abnormalitiesFlow = remember(selectedId) {
         selectedId?.let { database.vehicleAbnormalityDao().getForVehicle(it) } ?: emptyFlow()
     }
-    val abnormalityEvents by abnormalitiesFlow.collectAsState(emptyList())
+    val abnormalityEvents by abnormalitiesFlow.collectAsStateWithLifecycle(emptyList())
     val historyFilters = buildList {
         addAll(listOf("All", "Active", "Resolved"))
         if (recentSessionIds.isNotEmpty()) add("Latest drive")
@@ -149,6 +154,7 @@ fun VehicleHealthScreen(navController: NavController) {
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Text("Typical warm idle", color = palette.text, fontWeight = FontWeight.Bold)
+                    if (idleTrend.isNotBlank()) Text(idleTrend, color = MutedText, fontSize = 12.sp)
                     Text(
                         when {
                             profile == null -> "Unavailable: no selected vehicle"

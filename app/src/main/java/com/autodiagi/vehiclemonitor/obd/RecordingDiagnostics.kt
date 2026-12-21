@@ -86,7 +86,9 @@ class RecordingDiagnostics internal constructor(private val expected: Set<String
                 providers.getOrPut(id) { mutableSetOf() }.add(f.header)
         }
         val continuation = ids?.firstOrNull { it.takeLast(2).toInt(16) % 32 == 0 }
-        monitors += ids.orEmpty().filterNot { it == continuation }
+        // Preserve advertised MID 35 in the bitmap evidence but omit its standalone
+        // query during automatic recording. Other supported monitors remain available.
+        monitors += ids.orEmpty().filterNot { it == continuation || it == "0635" }
         if (continuation != null) requests.addLast(continuation)
         else {
             requests.addAll(monitors)

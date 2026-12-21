@@ -2,7 +2,7 @@
 
 **Know your car. Before it breaks.**
 
-AutoDiag AI is a local-first Android app for reading supported OBD-II data, recording ECU-backed sessions, reviewing diagnostic trouble codes, and managing vehicle-specific service intervals. This checkout targets **v0.9.2-alpha**; it is not a validated production release.
+AutoDiag AI is a local-first Android app for reading supported OBD-II data, recording ECU-backed sessions, reviewing diagnostic trouble codes, and managing vehicle-specific service intervals. This checkout targets **v0.9.21-alpha** (23). The recorder shows partial economy separately from qualifying mileage records and explains unavailable acceleration times. See the [Session 5 stability review](docs/SESSION5_STABILITY.md). Trip details offer an in-app report, a PDF and an external AI sharing preview. Advanced options expose raw CSV. Encrypted backups remain in Garage. See the [previous implementation report](docs/PRODUCTION_READINESS_0917.md) for acceptance gates.
 
 ## What is available
 
@@ -11,7 +11,7 @@ AutoDiag AI is a local-first Android app for reading supported OBD-II data, reco
 - Vehicle profiles, session summaries with measured coverage, and CSV export of recorded samples.
 - Stored, pending, and permanent DTC scans, plus guarded Mode 04 controls.
 - Vehicle-specific service schedules and service history.
-- Local operation does not depend on AI configuration. Gemini vehicle intelligence is not configured in this build.
+- On-device reports with a preview and optional sharing through the Android chooser. No AI API key or login is required.
 
 Values depend on ECU support and data quality. Unsupported, stale, unavailable, or unverified values are not substitutes for measurements. Bluetooth/BLE support, complete manufacturer-specific diagnostics, health scoring, alerts, and some recovery/performance criteria remain incomplete or unvalidated; see [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) and [TEST_REPORT.md](TEST_REPORT.md).
 

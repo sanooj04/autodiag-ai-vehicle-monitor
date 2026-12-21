@@ -31,6 +31,13 @@ internal fun classifyReply(cmd: String, raw: String, error: Exception? = null): 
     val nrc = frames.firstOrNull { it.service == 0x7F && it.pid == service && it.data.size == 1 }
     if (nrc != null) return if (frames.size == 1 && nrc.data.first() in setOf(0x11,0x12,0x31))
         ReplyStatus.UNSUPPORTED else ReplyStatus.NEGATIVE_RESPONSE
+    if (service == 2 && cmd.length == 6 && cmd.endsWith("00")) {
+        val requested = cmd.substring(2,4).toInt(16)
+        val valid = if (requested == 0) frames.all { it.service == 0x42 && it.pid == 0 &&
+            it.data.size == 5 && it.data.first() == 0 }
+        else FreezeFrame.describe(raw,requested,frames.map { it.header }.toSet()) != null
+        return if (valid) ReplyStatus.DECODED else ReplyStatus.MALFORMED
+    }
     val pid = cmd.drop(2).toIntOrNull(16)
     if (frames.any { it.service != service + 64 || it.pid != pid }) return ReplyStatus.MALFORMED
     val mode = DiagnosticMode.entries.find { it.request == cmd }
@@ -55,6 +62,11 @@ internal fun classifyReply(cmd: String, raw: String, error: Exception? = null): 
 }
 
 internal class PollPacing {
+    private val core = setOf("010C", "010D", "0105")
+    private val silent = mutableMapOf<String, Int>()
+    @Volatile var paused = false
+        private set
+    val cyclePauseMs get() = (latency / 2).coerceIn(100L, 450L)
     private val failures = mutableMapOf<String, Int>()
     private val resume = mutableMapOf<String, Long>()
     @Volatile private var latency = 0L
@@ -67,6 +79,14 @@ internal class PollPacing {
     @Synchronized fun observe(result: RequestResult) {
         val pid = result.command
         if (!pid.startsWith("01")) return
+        if (result.status == ReplyStatus.DECODED || result.status == ReplyStatus.RAW_ONLY) {
+            silent.clear()
+            paused = false
+        } else if (pid in core) {
+            if (result.status == ReplyStatus.NO_DATA) silent[pid] = ((silent[pid] ?: 0) + 1).coerceAtMost(3)
+            else silent.remove(pid)
+            paused = core.all { silent[it] == 3 }
+        }
         latency = (latency * 3 + result.latencyMs) / 4
         if (result.status in setOf(ReplyStatus.DECODED, ReplyStatus.RAW_ONLY)) {
             failures.remove(pid)

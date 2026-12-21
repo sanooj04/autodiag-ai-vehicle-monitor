@@ -21,6 +21,8 @@ object DiagnosticParser {
     fun parse(response: String, mode: DiagnosticMode, requireCount: Boolean = false): DiagnosticScanResult {
         val matchingFrames = ObdResponseParser.frames(response)
         fun fail(reason: String) = DiagnosticScanResult.Failed(reason, response)
+        if (mode == DiagnosticMode.PERMANENT && response.trim().equals("NO DATA", true))
+            return fail("Permanent codes unavailable · no ECU reply, support unknown")
         if (matchingFrames.isEmpty()) return fail("Unverified ${mode.label} response")
         if (matchingFrames.all { it.service == 0x7F && it.pid == mode.request.toInt(16) && it.data == listOf(0x11) })
             return fail("Unsupported ${mode.label} service")
@@ -47,7 +49,7 @@ object DiagnosticParser {
         return DiagnosticScanResult.Success(codes.distinctBy { Triple(it.code, it.mode, it.ecu) }, response, matchingFrames.map { it.header }.toSet())
     }
 
-    private fun decodeCode(first: Int, second: Int): String {
+    internal fun decodeCode(first: Int, second: Int): String {
         val family = when (first ushr 6) {
             0 -> 'P'
             1 -> 'C'

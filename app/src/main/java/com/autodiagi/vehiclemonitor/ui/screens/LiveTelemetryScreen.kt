@@ -1,5 +1,7 @@
 package com.autodiagi.vehiclemonitor.ui.screens
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import com.autodiagi.vehiclemonitor.ui.*
 import com.autodiagi.vehiclemonitor.obd.SensorDecoder
 import com.autodiagi.vehiclemonitor.obd.recordingPids
@@ -70,9 +72,9 @@ private val Cyan: Color @Composable get() = Electric
 fun LiveTelemetryScreen(navController: NavController, initialPid: String? = null) {
     val context = LocalContext.current
     val database = remember(context) { AppDatabase.getDatabase(context) }
-    val profile by database.vehicleDao().getVehicleProfile().collectAsState(null)
-    val sessions by database.recordingSessionDao().getAllSessions().collectAsState(emptyList())
-    val rawState by ObdForegroundService.state.collectAsState()
+    val profile by remember(database) { database.vehicleDao().getVehicleProfile() }.collectAsStateWithLifecycle(null)
+    val sessions by remember(database) { database.recordingSessionDao().getAllSessions() }.collectAsStateWithLifecycle(emptyList())
+    val rawState by ObdForegroundService.state.collectAsStateWithLifecycle()
     val state = rawState.forVehicle(profile?.id)
     val live = state.connectionState == ConnectionState.ECU_CONNECTED
     var ageNow by remember { mutableStateOf(SystemClock.elapsedRealtime()) }
@@ -97,7 +99,7 @@ fun LiveTelemetryScreen(navController: NavController, initialPid: String? = null
     val sampleCountFlow = remember(database, state.activeSessionId) {
         state.activeSessionId?.let { database.telemetryDao().observeSessionSampleCount(it) } ?: flowOf(0L)
     }
-    val activeSampleCount by sampleCountFlow.collectAsState(0L)
+    val activeSampleCount by sampleCountFlow.collectAsStateWithLifecycle(0L)
     var sensorQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
     var showAllSensors by remember { mutableStateOf(true) }
@@ -262,7 +264,7 @@ fun LiveTelemetryScreen(navController: NavController, initialPid: String? = null
                 }
             }
         }
-        item {
+        if (reading("012F") != null) item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 LiveValueCard(
                     "Fuel level",
@@ -272,13 +274,13 @@ fun LiveTelemetryScreen(navController: NavController, initialPid: String? = null
                 ) { selectedPid = "012F" }
             }
         }
-        item {
+        if (reading("0104") != null || reading("0111") != null || estimatedRange != null) item {
             Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(16.dp)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SensorBar("Calculated engine load", load)
-                    SensorBar("Throttle position", throttle)
-                    Text(
-                        "Range estimate: ${estimatedRange?.let { "${it.fmt()} km • based on matched trip data" } ?: "Unavailable; requires measured fuel level, entered tank capacity and recorded economy"}",
+                    if (reading("0104") != null) SensorBar("Calculated engine load", load)
+                    if (reading("0111") != null) SensorBar("Throttle position", throttle)
+                    if (estimatedRange != null) Text(
+                        "Range estimate · ${estimatedRange.fmt()} km • based on matched trip data",
                         color = Muted,
                         fontSize = 11.sp
                     )

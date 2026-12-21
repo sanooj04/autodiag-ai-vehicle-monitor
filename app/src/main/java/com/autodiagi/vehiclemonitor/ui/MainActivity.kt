@@ -33,6 +33,10 @@ import androidx.navigation.navArgument
 import com.autodiagi.vehiclemonitor.ui.screens.*
 
 class MainActivity : ComponentActivity() {
+    override fun onResume() {
+        super.onResume()
+        (application as com.autodiagi.vehiclemonitor.AutoDiagApp).store.refresh()
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -136,11 +140,6 @@ private fun PortraitNavigation() {
                                     launchSingleTop = true
                                     restoreState = screen.route != Screen.Dashboard.route
                                 }
-                            } else if (screen.route == Screen.Dashboard.route) {
-                                navController.navigate(Screen.Dashboard.route) {
-                                    popUpTo(Screen.Dashboard.route) { inclusive = false }
-                                    launchSingleTop = true
-                                }
                             }
                         },
                         colors = NavigationBarItemDefaults.colors(
@@ -156,7 +155,7 @@ private fun PortraitNavigation() {
         }
     ) { innerPadding ->
         BackHandler(enabled = currentRoute != Screen.Dashboard.route) {
-            if (currentRoute == "recorder") navController.popBackStack() else navController.navigate(Screen.Dashboard.route) {
+            if (currentRoute == "recorder" || currentRoute?.contains("/pid/") == true) navController.popBackStack() else navController.navigate(Screen.Dashboard.route) {
                 popUpTo(Screen.Dashboard.route) { inclusive = false }
                 launchSingleTop = true
             }

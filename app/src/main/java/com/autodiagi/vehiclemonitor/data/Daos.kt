@@ -78,6 +78,9 @@ interface RecordingSessionDao {
     @Query("SELECT * FROM recording_sessions ORDER BY startTimeUtc DESC")
     fun getAllSessions(): Flow<List<RecordingSessionEntity>>
 
+    @Query("SELECT * FROM recording_sessions WHERE vehicleId = :vehicle AND status IN ('completed','interrupted') ORDER BY startTimeUtc DESC")
+    fun savedFor(vehicle: String?): Flow<List<RecordingSessionEntity>>
+
     @Query("SELECT * FROM recording_sessions WHERE id = :id LIMIT 1")
     suspend fun getSession(id: Long): RecordingSessionEntity?
 
@@ -97,6 +100,25 @@ interface RecordingSessionDao {
         WHERE id = :id AND status = 'recording'
         AND EXISTS (SELECT 1 FROM telemetry_samples WHERE sessionId = :id AND quality = 'valid')""")
     suspend fun finishOnDisconnect(id: Long, endedAtUtc: Long)
+
+    @Query("DELETE FROM telemetry_samples WHERE sessionId = :id")
+    suspend fun removeSamples(id: Long)
+    @Query("DELETE FROM recording_evidence WHERE sessionId = :id")
+    suspend fun removeEvidence(id: Long)
+    @Query("DELETE FROM vehicle_abnormality_events WHERE sessionId = :id")
+    suspend fun removeEvents(id: Long)
+    @Query("DELETE FROM recording_sessions WHERE id = :id")
+    suspend fun removeSession(id: Long)
+
+    @Transaction
+    suspend fun deleteSaved(id: Long, owner: String?) {
+        val row = requireNotNull(getSession(id))
+        require(row.vehicleId == owner && row.status in setOf("completed","interrupted"))
+        removeSamples(id)
+        removeEvidence(id)
+        removeEvents(id)
+        removeSession(id)
+    }
 }
 
 @Dao

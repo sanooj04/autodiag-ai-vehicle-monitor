@@ -5,16 +5,31 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+ksp { arg("room.schemaLocation", "$projectDir/schemas") }
+
 android {
+    sourceSets["androidTest"].assets.srcDir("schemas")
+    val signingVars = listOf("AUTODIAG_STORE_FILE","AUTODIAG_STORE_PASSWORD","AUTODIAG_KEY_ALIAS","AUTODIAG_KEY_PASSWORD")
+        .map { System.getenv(it) }
+    require(signingVars.all { it.isNullOrBlank() } || signingVars.none { it.isNullOrBlank() }) { "Incomplete upload signing configuration" }
+    val uploadKey = if (signingVars.none { it.isNullOrBlank() }) signingConfigs.create("upload") {
+        storeFile = file(signingVars[0]!!)
+        storePassword = signingVars[1]
+        keyAlias = signingVars[2]
+        keyPassword = signingVars[3]
+    } else null
     namespace = "com.autodiagi.vehiclemonitor"
     compileSdk = 36
 
     defaultConfig {
+        val license = System.getenv("AUTODIAG_PLAY_PUBLIC_KEY").orEmpty().filterNot(Char::isWhitespace)
+        require(license.matches(Regex("[A-Za-z0-9+/=]*")))
+        buildConfigField("String","PLAY_PUBLIC_KEY","\"$license\"")
         applicationId = "com.autodiagi.vehiclemonitor"
         minSdk = 26
         targetSdk = 36
-        versionCode = 18
-        versionName = "0.9.16-alpha"
+        versionCode = 23
+        versionName = "0.9.21-alpha"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -24,6 +39,7 @@ android {
 
     buildTypes {
         release {
+            signingConfig = uploadKey
             isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -31,6 +47,7 @@ android {
             )
         }
         debug {
+            if (providers.gradleProperty("isolatedTests").isPresent) applicationIdSuffix = ".verification"
             isDebuggable = true
         }
     }
@@ -53,6 +70,8 @@ android {
 }
 
 dependencies {
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    implementation("com.android.billingclient:billing:8.3.0")
     implementation("androidx.core:core-ktx:1.12.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.7.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.7.0")
@@ -84,8 +103,8 @@ dependencies {
     // Testing
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.0")
-    androidTestImplementation("androidx.test.ext:junit:1.1.5")
-    androidTestImplementation("androidx.test.espresso:espresso-core:3.5.1")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
     androidTestImplementation(platform("androidx.compose:compose-bom:2025.05.00"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-tooling")

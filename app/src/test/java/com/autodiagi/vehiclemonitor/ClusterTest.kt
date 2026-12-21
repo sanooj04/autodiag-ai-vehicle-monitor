@@ -13,6 +13,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ClusterTest {
+    @Test fun sessionSevenRpmCanConfirmRunningButMixtureMustMatchAirflow() {
+        val maf = sample("0110", 17.32f, 1500).copy(ecuId = "18DAF111")
+        val status = sample("0103", 2f, 2100).copy(ecuId = maf.ecuId)
+        val rpm = sample("010C", 1842f, 2900).copy(ecuId = "18DAF11D")
+        assertTrue(runningForMaf(maf, status, rpm))
+        val live = connected(maf, status, rpm, sample("010D", 53f, 1400))
+            .copy(petrolProfile = true, supportedPids = setOf("0103","0110","010C","010D"))
+        assertEquals("EST-FUEL", live.clusterValues(3000)["fuel"]?.pid)
+        assertFalse(runningForMaf(maf, status.copy(ecuId = rpm.ecuId), rpm))
+        assertFalse(runningForMaf(maf, status, rpm.copy(elapsedRealtimeMillis = 4501)))
+        assertFalse(runningForMaf(maf, status, rpm.copy(ecuId = "7E8")))
+        assertFalse(runningForMaf(maf, status, rpm.copy(reading = rpm.reading.copy(value = 0f))))
+        assertFalse(runningForMaf(maf, status.copy(reading = status.reading.copy(value = 4f)), rpm))
+    }
     @Test fun homeOnlyShowsCurrentlyReportedTiresOfActiveVehicle() {
         fun tire(pid: String, value: Float) = TimedSensorReading(SensorReading(pid,pid,value,"kPa"),0,50,"")
         val left = tire("TPMS-1", 220f)

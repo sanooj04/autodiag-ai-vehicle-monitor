@@ -18,6 +18,7 @@ class Elm327Engine(private val transport: ObdTransport,
     private val support = mutableMapOf<String?, MutableSet<String>>()
     internal val pacing = PollPacing()
     private var headers = false
+    private var lateDiscoveryUsed = false
     internal var needsDiscovery = false
         private set
     private var can = false
@@ -39,8 +40,8 @@ class Elm327Engine(private val transport: ObdTransport,
                 // A different ECU can reject a broadcast while the engine answers correctly.
                 val frames = ObdResponseParser.frames(reply)
                 val pid = command.takeLast(2).toInt(16)
-                if (frames.any { it.header != null && it.service == 0x41 && it.pid == pid &&
-                        command !in support[it.header].orEmpty() }) needsDiscovery = true
+                if (!lateDiscoveryUsed && frames.any { it.header != null && it.service == 0x41 &&
+                        it.pid == pid && it.header !in support }) needsDiscovery = true
                 val (positive, others) = frames.partition { it.service == 0x41 && it.pid == pid &&
                     it.header != null && command in support[it.header].orEmpty() }
                 val responders = positive.mapNotNull { it.header }.toSet()
@@ -63,8 +64,9 @@ class Elm327Engine(private val transport: ObdTransport,
             }
             if (command in setOf("03","07","0A") && status == ReplyStatus.DECODED) {
                 val frames = ObdResponseParser.frames(reply)
-                if (headers && frames.map { it.header }.toSet() != support.keys ||
-                    can && frames.any { it.data.size % 2 == 0 }) status = ReplyStatus.MALFORMED
+                if (can && frames.any { it.data.size % 2 == 0 }) status = ReplyStatus.MALFORMED
+                else if (headers && frames.map { it.header }.toSet() != support.keys)
+                    status = ReplyStatus.PARTIAL
             }
             val event = RequestResult(++sequence, command, original, status, now, now - start)
             pacing.observe(event)
@@ -89,7 +91,8 @@ class Elm327Engine(private val transport: ObdTransport,
     // Only a verified support bitmap may authorize a new responder. Keep previous
     // capabilities when a module misses a broadcast. No adapter reset during a drive.
     internal suspend fun refreshSupport(): Boolean {
-        if (!headers || !verifiedAdapter || !transport.isConnected()) return false
+        if (!needsDiscovery || lateDiscoveryUsed || !headers || !verifiedAdapter || !transport.isConnected()) return false
+        lateDiscoveryUsed = true
         needsDiscovery = false
         val before = supportByEcu()
         for (base in 0..224 step 32) {
@@ -104,6 +107,7 @@ class Elm327Engine(private val transport: ObdTransport,
     private var verifiedAdapter = false
 
     suspend fun initialize(): Boolean {
+        lateDiscoveryUsed = false
         needsDiscovery = false
         support.clear()
         supportedPids = emptySet()
@@ -120,6 +124,8 @@ class Elm327Engine(private val transport: ObdTransport,
             val adapterIdentity = send("ATI").uppercase()
             verifiedAdapter = listOf("ELM", "OBD", "STN", "VLINK").any(adapterIdentity::contains)
             if (!verifiedAdapter) return false
+            // 125 four-millisecond units. Retain adaptive timing on compliant ELMs.
+            send("ATST7D")
 
             val discovered = linkedSetOf<String>()
             for (basePid in 0x00..0xE0 step 0x20) {
@@ -201,7 +207,8 @@ class Elm327Engine(private val transport: ObdTransport,
 
     suspend fun queryStandardReadOnlyCommand(command: String): String {
         val normalized = command.trim().uppercase()
-        require(normalized in setOf("0200", "0600", "0900", "0902")) {
+        require(normalized in setOf("0200", "020000", "0600", "0900", "0902") ||
+            FreezeFrame.pids.any { normalized == "02%02X00".format(it) }) {
             "Only implemented standard read-only diagnostic requests are allowed"
         }
         require(verifiedAdapter && transport.isConnected()) { "Verified ECU connection required" }
