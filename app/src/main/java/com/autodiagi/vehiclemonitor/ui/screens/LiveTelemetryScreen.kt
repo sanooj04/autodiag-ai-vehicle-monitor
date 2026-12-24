@@ -68,8 +68,22 @@ private val Surface: Color @Composable get() = Panel
 private val Muted: Color @Composable get() = MutedText
 private val Cyan: Color @Composable get() = Electric
 
+internal fun SensorReading.historyRoute() =
+    "${Screen.LiveTelemetry.route}/pid/${android.net.Uri.encode(pid)}?sensor=${android.net.Uri.encode(name)}"
+
+// A single PID can report multiple independent monitors, especially drive-cycle PID 0141.
+internal fun sensorHistory(
+    histories: Map<String, List<TimedSensorReading>>,
+    pid: String,
+    name: String?
+): List<TimedSensorReading> {
+    val series = if (name != null) histories[name] else
+        histories.values.singleOrNull { it.lastOrNull()?.reading?.pid == pid }
+    return series.orEmpty().filter { it.reading.pid == pid && (name == null || it.reading.name == name) }
+}
+
 @Composable
-fun LiveTelemetryScreen(navController: NavController, initialPid: String? = null) {
+fun LiveTelemetryScreen(navController: NavController, initialPid: String? = null, initialName: String? = null) {
     val context = LocalContext.current
     val database = remember(context) { AppDatabase.getDatabase(context) }
     val profile by remember(database) { database.vehicleDao().getVehicleProfile() }.collectAsStateWithLifecycle(null)
@@ -104,19 +118,26 @@ fun LiveTelemetryScreen(navController: NavController, initialPid: String? = null
     var selectedCategory by remember { mutableStateOf("All") }
     var showAllSensors by remember { mutableStateOf(true) }
     var showCoverage by remember { mutableStateOf(false) }
-    var selectedName by remember(initialPid) { mutableStateOf<String?>(null) }
-    var selectedPid by remember(initialPid) { mutableStateOf(initialPid) }
+    var selectedName by remember(initialPid, initialName) { mutableStateOf(initialName) }
+    var selectedPid by remember(initialPid, initialName) { mutableStateOf(initialPid) }
     val prefs = remember { context.getSharedPreferences("live", 0) }
     val favoriteKey = "favorites/${profile?.id ?: "unassigned"}"
     var favorites by remember(favoriteKey) {
         val legacy = prefs.getStringSet("favorites", setOf("010C", "010D", "0105", "0142"))
         mutableStateOf(prefs.getStringSet(favoriteKey, legacy).orEmpty().toSet())
     }
-    fun toggle(pid: String) {
-        favorites = if (pid in favorites) favorites - pid else favorites + pid
+    fun favKey(pid: String, name: String? = null): String =
+        if (pid in setOf("0101", "0141") && !name.isNullOrBlank()) "$pid::$name" else pid
+    fun isFav(pid: String, name: String? = null): Boolean {
+        val specific = favKey(pid, name)
+        return specific in favorites || (specific == pid && pid in favorites)
+    }
+    fun toggle(pid: String, name: String? = null) {
+        val key = favKey(pid, name)
+        favorites = if (key in favorites) favorites - key else favorites + key
         prefs.edit().putStringSet(favoriteKey, favorites).apply()
     }
-    val pinned = readings.filter { it.reading.pid in favorites }
+    val pinned = readings.filter { isFav(it.reading.pid, it.reading.name) }
     var reportId by remember { mutableStateOf<Long?>(null) }
     savedHistory.firstOrNull { it.id == reportId }?.let { trip ->
         SessionDetailDialog(trip) { reportId = null }
@@ -333,10 +354,10 @@ fun LiveTelemetryScreen(navController: NavController, initialPid: String? = null
                 TelemetryReadingCard(
                     sample = timed,
                     connected = live,
-                    isFavorite = timed.reading.pid in favorites,
+                    isFavorite = isFav(timed.reading.pid, timed.reading.name),
                     onSelect = { selectedName = timed.reading.name; selectedPid = timed.reading.pid },
                     onToggleFavorite = {
-                        toggle(timed.reading.pid)
+                        toggle(timed.reading.pid, timed.reading.name)
                     }
                 )
             }
@@ -352,8 +373,9 @@ fun LiveTelemetryScreen(navController: NavController, initialPid: String? = null
         }
     }
     selectedPid?.let { pid ->
-        val history = state.readingHistory[selectedName]?.takeIf { it.lastOrNull()?.reading?.pid == pid }
-            ?: state.readingHistory.values.firstOrNull { it.firstOrNull()?.reading?.pid == pid }.orEmpty()
+        val history = remember(state.readingHistory, pid, selectedName) {
+            sensorHistory(state.readingHistory, pid, selectedName)
+        }
         val chartSamples = remember(history) {
             history.mapIndexed { index, s ->
                 TelemetrySampleEntity(id = index.toLong() + 1, sessionId = null, vehicleId = state.vehicleId,
@@ -363,13 +385,21 @@ fun LiveTelemetryScreen(navController: NavController, initialPid: String? = null
                     source = if (s.quality == "valid") "ecu" else "estimated_maf_petrol", ecuId = null)
             }
         }
-        AlertDialog(onDismissRequest = { selectedName = null; selectedPid = null },
-            title = { Text(history.lastOrNull()?.reading?.name ?: "Sensor $pid") },
+        fun closeHistory() {
+            if (selectedPid == null) return
+            selectedName = null
+            selectedPid = null
+            if (initialPid != null) navController.popBackStack()
+        }
+        AlertDialog(onDismissRequest = ::closeHistory,
+            title = { Text(selectedName ?: history.lastOrNull()?.reading?.name ?: "Sensor $pid") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(history.lastOrNull()?.let {
                         val value = if (it.reading.unit == "readiness") readinessText(it.reading.value)
                             else if (pid == "0103") SensorDecoder.fuelStatus(it.reading.value.toInt())
+                            else if (it.reading.unit == "boolean") (if (it.reading.value == 0f) "Off" else "On")
+                            else if (it.reading.unit == "count") "${it.reading.value.toInt()} count"
                             else "${formatReading(it.reading.value)} ${it.reading.unit}"
                         "$value • ${sampleAge(it)}"
                     } ?: "Waiting for valid samples", color = Cyan)
@@ -377,11 +407,17 @@ fun LiveTelemetryScreen(navController: NavController, initialPid: String? = null
                         listOf(30_000L to "30s", 60_000L to "60s", 300_000L to "5m", Long.MAX_VALUE to "Buffer")
                             .forEach { (range, label) -> TextButton(onClick = { chartRangeMillis = range }) { Text(label, color = if (range == chartRangeMillis) Cyan else Muted) } }
                     }
-                    TelemetryTimeSeriesChart(chartSamples, pid, chartRangeMillis)
+                    TelemetryTimeSeriesChart(
+                        samples = chartSamples,
+                        pid = pid,
+                        rangeMillis = chartRangeMillis,
+                        liveMode = true,
+                        liveNowMillis = ageNow
+                    )
                     Text("Live history · up to 120 samples per sensor", color = Muted, fontSize = 11.sp)
                 }
-            }, dismissButton = { TextButton(onClick = { toggle(pid) }) { Text(if (pid in favorites) "★ Unpin" else "☆ Pin") } },
-            confirmButton = { TextButton(onClick = { selectedName = null; selectedPid = null }) { Text("Close") } })
+            }, dismissButton = { TextButton(onClick = { toggle(pid, selectedName) }) { Text(if (isFav(pid, selectedName)) "★ Unpin" else "☆ Pin") } },
+            confirmButton = { TextButton(onClick = ::closeHistory) { Text("Close") } })
     }
 }
 

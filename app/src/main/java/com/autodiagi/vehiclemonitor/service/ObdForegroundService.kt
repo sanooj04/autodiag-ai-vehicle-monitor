@@ -178,7 +178,6 @@ class ObdForegroundService : Service() {
         private const val NOTIFICATION_ID = 1001
         private const val ALERT_CHANNEL_ID = "vehicle_alerts"
         private const val MAX_HISTORY_PER_SENSOR = 120
-        private const val ENGINE_START_CONFIRMATION_POLLS = 3
         private const val ENGINE_STOP_CONFIRMATION_POLLS = 3
         private const val MAX_SAFE_SAMPLE_AGE_MILLIS = 5_000L
         private const val LOW_FUEL_TRIGGER_PERCENT = 10f
@@ -519,18 +518,12 @@ class ObdForegroundService : Service() {
             voltageAlarmPolls = if (voltageRule.shouldTrigger) voltageAlarmPolls + 1 else 0
             if (coolantAlarmPolls >= 3) {
                 updateEvidenceAlert(database, vehicleId, coolantRule, sampleTimeUtc)
-                coolant?.let {
-                    recordAbnormality(database, vehicleId, activeSessionId, coolantRule.type, "0105", it, "warning", sampleTimeUtc, rpm, speed)
-                }
             } else if (coolantRule.shouldResolve) {
                 database.vehicleAlertDao().resolveByType(vehicleId, coolantRule.type, sampleTimeUtc)
                 database.vehicleAbnormalityDao().resolveOpen(vehicleId, coolantRule.type, sampleTimeUtc)
             }
             if (voltageAlarmPolls >= 3) {
                 updateEvidenceAlert(database, vehicleId, voltageRule, sampleTimeUtc)
-                voltage?.let {
-                    recordAbnormality(database, vehicleId, activeSessionId, voltageRule.type, "0142", it, "warning", sampleTimeUtc, rpm, speed)
-                }
             } else if (voltageRule.shouldResolve) {
                 database.vehicleAlertDao().resolveByType(vehicleId, voltageRule.type, sampleTimeUtc)
                 database.vehicleAbnormalityDao().resolveOpen(vehicleId, voltageRule.type, sampleTimeUtc)
@@ -577,42 +570,54 @@ class ObdForegroundService : Service() {
 
             if (zeroRpmPolls >= ENGINE_STOP_CONFIRMATION_POLLS) suppressAutomaticStart = false
             val manualRecordingRequested = mutableState.value.manualRecordingRequested
-            if (storageReady && currentReadings.isNotEmpty() && activeSessionId == null &&
-                (manualRecordingRequested || (!suppressAutomaticStart && positiveRpmPolls >= ENGINE_START_CONFIRMATION_POLLS))
-            ) {
+            // Bind warnings and telemetry to the same session, including the poll that starts it.
+            val sessionId = sessionForPoll(activeSessionId, storageReady, currentReadings.isNotEmpty(),
+                manualRecordingRequested, suppressAutomaticStart, positiveRpmPolls) {
                 tripAccumulator = TripAccumulator(5000)
                 sessionStartedManually = manualRecordingRequested
-                activeSessionId = database.withTransaction {
-                val created = database.recordingSessionDao().insertSession(
-                    RecordingSessionEntity(
-                        vehicleId = vehicleId,
-                        startTimeUtc = cycleStartUtc,
-                        endTimeUtc = null,
-                        durationMillis = 0,
-                        status = "recording",
-                        distanceKm = null,
-                        fuelConsumedLiters = null,
-                        distanceCoverageSeconds = 0.0,
-                        fuelCoverageSeconds = 0.0
+                val newId = database.withTransaction {
+                    val created = database.recordingSessionDao().insertSession(
+                        RecordingSessionEntity(
+                            vehicleId = vehicleId,
+                            startTimeUtc = cycleStartUtc,
+                            endTimeUtc = null,
+                            durationMillis = 0,
+                            status = "recording",
+                            distanceKm = null,
+                            fuelConsumedLiters = null,
+                            distanceCoverageSeconds = 0.0,
+                            fuelCoverageSeconds = 0.0
+                        )
                     )
-                )
-                saveSupport(created, cycleStartUtc, cycleStartElapsed)
-                diagnostics = elm.recordingDiagnostics()
-                database.telemetryDao().saveEvidence(RecordingEvidence(
-                    created, "APP", cycleStartUtc, cycleStartElapsed, true, BuildConfig.VERSION_NAME, ""
-                ))
-                created
+                    saveSupport(created, cycleStartUtc, cycleStartElapsed)
+                    diagnostics = elm.recordingDiagnostics()
+                    database.telemetryDao().saveEvidence(RecordingEvidence(
+                        created, "APP", cycleStartUtc, cycleStartElapsed, true, BuildConfig.VERSION_NAME, ""
+                    ))
+                    created
                 }
-                audit.start(activeSessionId)
+                audit.start(newId)
                 mutableState.value = mutableState.value.copy(
                     isRecording = true,
-                    activeSessionId = activeSessionId,
+                    activeSessionId = newId,
                     message = if (sessionStartedManually) "Manual session recording" else "Engine-on session recording"
                 )
+                newId
             }
+            activeSessionId = sessionId
 
-            val sessionId = activeSessionId
-            if (sessionId != null) {
+            suspend fun saveWarnings() {
+                if (coolantAlarmPolls >= 3 && coolant != null) {
+                    recordAbnormality(database, vehicleId, sessionId, coolantRule.type, "0105", coolant, "warning", sampleTimeUtc, rpm, speed)
+                }
+                if (voltageAlarmPolls >= 3 && voltage != null) {
+                    recordAbnormality(database, vehicleId, sessionId, voltageRule.type, "0142", voltage, "warning", sampleTimeUtc, rpm, speed)
+                }
+            }
+            if (sessionId == null) {
+                // Keep standalone evidence when recording is off.
+                saveWarnings()
+            } else {
                 val speedRow = currentReadings.values.firstOrNull { it.reading.pid == "010D" }
                 val fuelRow = currentReadings.values.firstOrNull { it.reading.pid == "015E" }
                 tripAccumulator.addTimed(cycleStartElapsed, SystemClock.elapsedRealtime(),
@@ -638,6 +643,7 @@ class ObdForegroundService : Service() {
                 if (session != null) {
                     database.withTransaction {
                         if (samples.isNotEmpty()) database.telemetryDao().insertSamples(samples)
+                        saveWarnings()
                         if (undecoded.isNotEmpty()) database.telemetryDao().saveRawReplies(
                             undecoded.map { it.copy(sessionId = sessionId) }
                         )

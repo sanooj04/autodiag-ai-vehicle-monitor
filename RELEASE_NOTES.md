@@ -1,3 +1,11 @@
+# AutoDiag AI 0.9.23-rc1 (25)
+
+Review saved coolant and voltage warnings directly in Health, even offline. When enough readings are available, a graph shows the minute around the warning. Closing sensor history returns you to the previous screen. Drive-cycle charts now follow the selected monitor. Warnings triggered as recording starts are linked to the trip.
+
+See [release checks](docs/RELEASE_0923.md) and the [Play guide](PLAY_STORE_RELEASE_GUIDE.md).
+
+---
+
 # AutoDiag AI — v0.9.1-alpha (unreleased)
 
 This is an alpha correction build, not a production release.

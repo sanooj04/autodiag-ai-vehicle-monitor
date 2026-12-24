@@ -13,3 +13,7 @@ signing.properties
 .codex-attachments/
 .artifacts/
 .kotlin/
+
+*.dpapi
+*.p12
+*.pfx

@@ -162,6 +162,11 @@ interface TelemetryDao {
     @Query("SELECT * FROM telemetry_samples WHERE sessionId = :sessionId ORDER BY timestampUtc DESC, id DESC LIMIT 1")
     suspend fun getLatestSample(sessionId: Long): TelemetrySampleEntity?
 
+    @Query("""SELECT * FROM telemetry_samples
+        WHERE sessionId = :session AND vehicleId = :vehicle AND pid = :pid AND quality = 'valid'
+        AND timestampUtc BETWEEN :start AND :end ORDER BY timestampUtc, id LIMIT 1000""")
+    suspend fun warningSamples(session: Long, vehicle: String, pid: String, start: Long, end: Long): List<TelemetrySampleEntity>
+
     @Query("""SELECT pid, value, elapsedRealtimeMillis FROM telemetry_samples
         WHERE sessionId = :sessionId AND vehicleId = :vehicleId
         AND pid IN ('010C','010D','0105') AND quality = 'valid'

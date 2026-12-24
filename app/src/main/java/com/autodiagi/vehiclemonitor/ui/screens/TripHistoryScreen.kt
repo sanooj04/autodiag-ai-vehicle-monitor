@@ -377,23 +377,32 @@ private fun PidSummaryCard(summary: TelemetryPidSummary) {
 fun TelemetryTimeSeriesChart(
     samples: List<TelemetrySampleEntity>,
     pid: String,
-    rangeMillis: Long
+    rangeMillis: Long,
+    liveMode: Boolean = false,
+    liveNowMillis: Long? = null
 ) {
-    var chartData by remember(samples, pid, rangeMillis) { mutableStateOf<TelemetryChartData?>(null) }
-    LaunchedEffect(samples, pid, rangeMillis) {
+    // Key retention on (pid, rangeMillis) — NOT samples — so incoming live polls update
+    // the chart in place without resetting chartData to null and flashing the Canvas.
+    var chartData by remember(pid, rangeMillis) { mutableStateOf<TelemetryChartData?>(null) }
+    val gapThresholdMs = if (liveMode) 15_000L else 5_000L
+    LaunchedEffect(samples, pid, rangeMillis, liveMode) {
         chartData = withContext(Dispatchers.Default) {
             val valid = samples.asSequence()
                 .filter { it.pid == pid && (it.quality == "valid" || pid == "EST-FUEL" && it.quality == "estimated_assumption") && it.value.isFinite() }
                 .sortedBy { it.elapsedRealtimeMillis }
                 .toList()
-            val end = valid.lastOrNull()?.elapsedRealtimeMillis ?: Long.MIN_VALUE
+            val end = if (liveMode && liveNowMillis != null) {
+                maxOf(liveNowMillis, valid.lastOrNull()?.elapsedRealtimeMillis ?: Long.MIN_VALUE)
+            } else {
+                valid.lastOrNull()?.elapsedRealtimeMillis ?: Long.MIN_VALUE
+            }
             val allSeries = valid.filter { sample ->
                 rangeMillis == Long.MAX_VALUE || end - sample.elapsedRealtimeMillis <= rangeMillis
             }
             TelemetryChartData(
                 allSamples = allSeries,
                 drawSamples = downsample(allSeries),
-                breaks = gapMarkers(allSeries),
+                breaks = gapMarkers(allSeries, gapThresholdMs),
                 minimum = allSeries.minOfOrNull { it.value },
                 mean = allSeries.takeIf { it.isNotEmpty() }?.map { it.value }?.average(),
                 maximum = allSeries.maxOfOrNull { it.value }
@@ -402,12 +411,13 @@ fun TelemetryTimeSeriesChart(
     }
     val allSeries = chartData?.allSamples.orEmpty()
     val series = chartData?.drawSamples.orEmpty()
-    var cursorSample by remember(samples, pid, rangeMillis) { mutableStateOf<TelemetrySampleEntity?>(null) }
+    var cursorSample by remember(pid, rangeMillis) { mutableStateOf<TelemetrySampleEntity?>(null) }
     val unit = series.firstOrNull()?.unit.orEmpty()
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
             if (pid == "0103") "Fuel system states · ${allSeries.size} samples"
             else if (allSeries.size >= 2) "Recorded $pid • ${allSeries.size} valid points • $unit"
+            else if (liveMode) "Collecting live points for $pid…"
             else "No graph: fewer than two valid recorded samples for PID $pid",
             color = MutedText,
             fontSize = 11.sp
@@ -437,12 +447,20 @@ fun TelemetryTimeSeriesChart(
         }
         val plot = palette
         if (series.size >= 2) Canvas(
-            Modifier.fillMaxWidth().height(145.dp).pointerInput(series) {
+            Modifier.fillMaxWidth().height(145.dp).pointerInput(series, liveNowMillis) {
                 val canvasWidth = size.width.toFloat()
                 detectTapGestures { point ->
                     if (canvasWidth > 0f && series.isNotEmpty()) {
-                        val firstTime = series.first().elapsedRealtimeMillis
-                        val lastTime = series.last().elapsedRealtimeMillis
+                        val firstTime = if (liveMode && rangeMillis != Long.MAX_VALUE) {
+                            (liveNowMillis ?: series.last().elapsedRealtimeMillis) - rangeMillis
+                        } else {
+                            series.first().elapsedRealtimeMillis
+                        }
+                        val lastTime = if (liveMode && liveNowMillis != null && rangeMillis != Long.MAX_VALUE) {
+                            maxOf(liveNowMillis, series.last().elapsedRealtimeMillis)
+                        } else {
+                            series.last().elapsedRealtimeMillis
+                        }
                         val targetTime = firstTime + ((point.x / canvasWidth).coerceIn(0f, 1f) * (lastTime - firstTime)).toLong()
                         cursorSample = allSeries.minByOrNull { abs(it.elapsedRealtimeMillis - targetTime) }
                     }
@@ -450,8 +468,16 @@ fun TelemetryTimeSeriesChart(
             }
         ) {
             if (series.size < 2) return@Canvas
-            val minTime = series.first().elapsedRealtimeMillis.toDouble()
-            val maxTime = series.last().elapsedRealtimeMillis.toDouble()
+            val maxTime = if (liveMode && liveNowMillis != null && rangeMillis != Long.MAX_VALUE) {
+                maxOf(liveNowMillis, series.last().elapsedRealtimeMillis).toDouble()
+            } else {
+                series.last().elapsedRealtimeMillis.toDouble()
+            }
+            val minTime = if (liveMode && rangeMillis != Long.MAX_VALUE) {
+                maxTime - rangeMillis.toDouble()
+            } else {
+                series.first().elapsedRealtimeMillis.toDouble()
+            }
             val minValue = series.minOf { it.value }
             val maxValue = series.maxOf { it.value }
             val timeSpan = (maxTime - minTime).takeIf { it > 0.0 } ?: return@Canvas
@@ -460,16 +486,50 @@ fun TelemetryTimeSeriesChart(
             drawLine(plot.edge, Offset(0f, 0f), Offset(0f, size.height), 1.dp.toPx())
             val breaks = chartData?.breaks.orEmpty()
             fun point(sample: TelemetrySampleEntity) = Offset(
-                (((sample.elapsedRealtimeMillis - minTime) / timeSpan) * size.width).toFloat(),
+                (((sample.elapsedRealtimeMillis - minTime) / timeSpan).coerceIn(0.0, 1.0) * size.width).toFloat(),
                 if (minValue == maxValue) size.height / 2 else
                     (size.height * (.94 - .88 * (sample.value - minValue) / valueSpan)).toFloat()
             )
-            series.forEachIndexed { i, sample ->
-                val previous = series.getOrNull(i - 1)
-                if (previous == null || sample.id in breaks) {
-                    drawCircle(plot.accent, 2.dp.toPx(), point(sample))
-                } else {
-                    drawLine(plot.accent, point(previous), point(sample), strokeWidth = 2.dp.toPx())
+            if (liveMode) {
+                val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
+                    width = 2.2.dp.toPx(),
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                    join = androidx.compose.ui.graphics.StrokeJoin.Round
+                )
+                val path = androidx.compose.ui.graphics.Path()
+                var segmentPoints = mutableListOf<Offset>()
+                fun flushSegment() {
+                    if (segmentPoints.size == 1) {
+                        drawCircle(plot.accent, 2.5.dp.toPx(), segmentPoints.first())
+                    } else if (segmentPoints.size >= 2) {
+                        path.reset()
+                        path.moveTo(segmentPoints.first().x, segmentPoints.first().y)
+                        for (j in 0 until segmentPoints.size - 1) {
+                            val p0 = segmentPoints[j]
+                            val p1 = segmentPoints[j + 1]
+                            val midX = (p0.x + p1.x) / 2f
+                            path.cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
+                        }
+                        drawPath(path, plot.accent, style = stroke)
+                    }
+                    segmentPoints = mutableListOf()
+                }
+                series.forEachIndexed { i, sample ->
+                    if (i > 0 && sample.id in breaks) {
+                        flushSegment()
+                    }
+                    segmentPoints.add(point(sample))
+                }
+                flushSegment()
+                drawCircle(plot.accent, 3.5.dp.toPx(), point(series.last()))
+            } else {
+                series.forEachIndexed { i, sample ->
+                    val previous = series.getOrNull(i - 1)
+                    if (previous == null || sample.id in breaks) {
+                        drawCircle(plot.accent, 2.dp.toPx(), point(sample))
+                    } else {
+                        drawLine(plot.accent, point(previous), point(sample), strokeWidth = 2.dp.toPx())
+                    }
                 }
             }
             cursorSample?.let {
@@ -481,9 +541,9 @@ fun TelemetryTimeSeriesChart(
     }
 }
 
-private fun gapMarkers(samples: List<TelemetrySampleEntity>): Set<Long> =
+private fun gapMarkers(samples: List<TelemetrySampleEntity>, thresholdMillis: Long = 5_000L): Set<Long> =
     samples.zipWithNext().mapNotNull { (a, b) ->
-        b.id.takeIf { b.elapsedRealtimeMillis - a.elapsedRealtimeMillis > 5000 }
+        b.id.takeIf { b.elapsedRealtimeMillis - a.elapsedRealtimeMillis > thresholdMillis }
     }.toSet()
 
 private fun downsample(samples: List<TelemetrySampleEntity>, maximumPoints: Int = 1_000): List<TelemetrySampleEntity> {

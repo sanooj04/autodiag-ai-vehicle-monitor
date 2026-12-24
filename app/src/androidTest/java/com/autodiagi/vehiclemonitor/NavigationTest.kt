@@ -18,6 +18,20 @@ class NavigationTest {
         File(dir,name+".png").outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG,100,it)) }
     }
 
+    @Test fun closingCoolantReturnsToOriginAndDoesNotReopenOnLive() {
+        fun tab(title: String) = compose.onNode(hasText(title) and hasClickAction() and
+            SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Selected))
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Coolant"))
+        compose.onNodeWithText("Coolant").performClick()
+        compose.onNodeWithText("Sensor 0105").assertIsDisplayed()
+        compose.onNodeWithText("Close").performClick()
+        tab("Home").assertIsSelected()
+        tab("Health").performClick()
+        tab("Live").performClick()
+        tab("Live").assertIsSelected()
+        compose.onNodeWithText("Sensor 0105").assertDoesNotExist()
+    }
+
     @Test fun portraitDestinations() {
         val icon = requireNotNull(compose.activity.getDrawable(R.drawable.ic_launcher))
         val bitmap = Bitmap.createBitmap(512,512,Bitmap.Config.ARGB_8888)

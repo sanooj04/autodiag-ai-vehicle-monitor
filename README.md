@@ -2,7 +2,7 @@
 
 **Know your car. Before it breaks.**
 
-AutoDiag AI is a local-first Android app for reading supported OBD-II data, recording ECU-backed sessions, reviewing diagnostic trouble codes, and managing vehicle-specific service intervals. This checkout targets **v0.9.21-alpha** (23). The recorder shows partial economy separately from qualifying mileage records and explains unavailable acceleration times. See the [Session 5 stability review](docs/SESSION5_STABILITY.md). Trip details offer an in-app report, a PDF and an external AI sharing preview. Advanced options expose raw CSV. Encrypted backups remain in Garage. See the [previous implementation report](docs/PRODUCTION_READINESS_0917.md) for acceptance gates.
+AutoDiag AI is a local-first Android app for reading supported OBD-II data, recording ECU-backed sessions, reviewing diagnostic trouble codes, and managing vehicle-specific service intervals. This checkout targets **v0.9.23-rc1** (25). Saved warnings open inside Health, and drive-cycle charts use the selected monitor name and PID. See the [release guide](PLAY_STORE_RELEASE_GUIDE.md). The recorder shows partial economy separately from qualifying mileage records and explains unavailable acceleration times. See the [Session 5 stability review](docs/SESSION5_STABILITY.md). Trip details offer an in-app report, a PDF and an external AI sharing preview. Advanced options expose raw CSV. Encrypted backups remain in Garage. See the [previous implementation report](docs/PRODUCTION_READINESS_0917.md) for acceptance gates.
 
 ## What is available
 
@@ -25,4 +25,4 @@ Requires Android SDK 36 and JDK 21. On Windows, set `JAVA_HOME` to a JDK 21 inst
 .\gradlew.bat assembleDebug
 ```
 
-The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. A debug APK is for development and hardware evaluation only; no release was signed or published.
+The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. A debug APK is for development and hardware evaluation only. Use the release bundle for Play verification.

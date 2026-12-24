@@ -8,6 +8,11 @@ import android.content.Intent
 import android.os.SystemClock
 import java.text.DateFormat
 import java.util.Date
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import com.autodiagi.vehiclemonitor.data.TelemetrySampleEntity
+import com.autodiagi.vehiclemonitor.data.TelemetryDao
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -105,7 +110,7 @@ fun VehicleHealthScreen(navController: NavController) {
     val abnormalitiesFlow = remember(selectedId) {
         selectedId?.let { database.vehicleAbnormalityDao().getForVehicle(it) } ?: emptyFlow()
     }
-    val abnormalityEvents by abnormalitiesFlow.collectAsStateWithLifecycle(emptyList())
+    val abnormalityEvents by key(selectedId) { abnormalitiesFlow.collectAsStateWithLifecycle(emptyList()) }
     val historyFilters = buildList {
         addAll(listOf("All", "Active", "Resolved"))
         if (recentSessionIds.isNotEmpty()) add("Latest drive")
@@ -273,9 +278,7 @@ fun VehicleHealthScreen(navController: NavController) {
             }
         }
         items(visibleEvents, key = { "abnormality-${it.id}" }) { event ->
-            AbnormalityCard(event) {
-                navController.navigate("telemetry/pid/${event.parameterPid}")
-            }
+            AbnormalityCard(event, database.telemetryDao())
         }
         item {
             Text("Current supported evidence", color = palette.text, fontWeight = FontWeight.Bold, fontSize = 18.sp)
@@ -296,7 +299,7 @@ fun VehicleHealthScreen(navController: NavController) {
                                 else if (reading.reading.unit == "readiness") readinessText(reading.reading.value)
                                 else "%.2f %s".format(reading.reading.value, reading.reading.unit)) + " • ECU PID ${reading.reading.pid} • " +
                                 "${if (SystemClock.elapsedRealtime() - reading.elapsedRealtimeMillis in 0..10_000L) "fresh" else "stale"} • ${reading.quality}",
-                            onClick = { navController.navigate("telemetry/pid/${reading.reading.pid}") }
+                            onClick = { navController.navigate(reading.reading.historyRoute()) }
                         )
                     }
                 }
@@ -334,7 +337,9 @@ fun VehicleHealthScreen(navController: NavController) {
 }
 
 @Composable
-private fun AbnormalityCard(event: VehicleAbnormalityEventEntity, onClick: () -> Unit) {
+internal fun AbnormalityCard(event: VehicleAbnormalityEventEntity, dao: TelemetryDao) {
+    var open by remember(event.vehicleId, event.id) { mutableStateOf(false) }
+    if (open) WarningDetails(event, dao) { open = false }
     val state = if (event.endTimeUtc == null) "Active; no clearing evidence yet" else "Resolved from subsequent evidence"
     val expected = if (event.expectedMinimum != null || event.expectedMaximum != null) {
         " • expected ${event.expectedMinimum ?: "—"} to ${event.expectedMaximum ?: "—"}"
@@ -345,7 +350,44 @@ private fun AbnormalityCard(event: VehicleAbnormalityEventEntity, onClick: () ->
             "last seen ${DateFormat.getDateTimeInstance().format(Date(event.lastSeenUtc))} • " +
             "${event.sampleCount} samples • min ${event.observedMinimum} / max ${event.observedMaximum}$expected • " +
             "$state • ${event.operatingContext} • ${event.dataQuality} • ${event.ruleVersion}",
-        onClick = onClick
+        onClick = { open = true }
+    )
+}
+
+@Composable
+private fun WarningDetails(event: VehicleAbnormalityEventEntity, dao: TelemetryDao, close: () -> Unit) {
+    val samples by reportState<List<TelemetrySampleEntity>?>(null, event.id) {
+        val session = event.sessionId ?: return@reportState emptyList()
+        val vehicle = event.vehicleId ?: return@reportState emptyList()
+        dao.warningSamples(session, vehicle, event.parameterPid, event.startTimeUtc - 30_000L,
+            event.startTimeUtc + 30_000L).filter { it.value.isFinite() }
+    }
+    val points = samples.orEmpty()
+    val unit = when (event.parameterPid) {
+        "0105" -> "°C"
+        "0142" -> "V"
+        else -> points.firstOrNull()?.unit.orEmpty()
+    }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(if (event.parameterPid == "0105") "Recorded coolant temperature" else "Recorded warning") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("${event.type.replace('_', ' ')} • ${event.parameterPid}")
+                Text("Started ${DateFormat.getDateTimeInstance().format(Date(event.startTimeUtc))}")
+                Text("${event.sampleCount} samples • Min ${event.observedMinimum} $unit • Max ${event.observedMaximum} $unit")
+                Text(event.operatingContext)
+                when {
+                    samples == null -> Text("Loading saved readings…")
+                    points.size < 2 -> Text("Too few saved readings near this warning to draw a graph.")
+                    else -> {
+                        Text("Trip #${event.sessionId} • 30 seconds before and after the warning began")
+                        TelemetryTimeSeriesChart(points, event.parameterPid, Long.MAX_VALUE)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = close) { Text("Close") } }
     )
 }
 

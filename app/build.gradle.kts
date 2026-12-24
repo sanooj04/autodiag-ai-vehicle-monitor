@@ -28,8 +28,8 @@ android {
         applicationId = "com.autodiagi.vehiclemonitor"
         minSdk = 26
         targetSdk = 36
-        versionCode = 23
-        versionName = "0.9.21-alpha"
+        versionCode = 25
+        versionName = "0.9.23-rc1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

@@ -1,3 +1,9 @@
+# AutoDiag AI 0.9.23-rc1
+
+Review the [verification report](TEST_REPORT.md) and [release checklist](docs/RELEASE_0923.md). Checkout is disabled in this build. Existing warning records without a linked trip retain their summary only. Use the original debug signing identity to update prior debug installations. Back up records before changing signing channels.
+
+---
+
 # AutoDiag AI v0.9.1-alpha — Known Limitations
 
 - **Alpha only:** No physical vehicle, ELM327 adapter, Android-device, migration-upgrade, or background-lifecycle validation has been completed. Do not treat this build as safety-critical or production-ready.

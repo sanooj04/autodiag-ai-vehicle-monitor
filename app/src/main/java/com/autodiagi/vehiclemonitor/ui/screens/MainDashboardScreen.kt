@@ -210,7 +210,7 @@ fun MainDashboardScreen(navController: NavController) {
             }
         }
         if (pinned.isNotEmpty()) item {
-            ClusterFavorites(pinned, connected, false, { navController.navigate("telemetry/pid/" + it.reading.pid) }, ::toggle)
+            ClusterFavorites(pinned, connected, false, { navController.navigate(it.reading.historyRoute()) }, ::toggle)
         }
         history?.let { economy -> item {
             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

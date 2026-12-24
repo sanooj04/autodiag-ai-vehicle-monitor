@@ -16,6 +16,6 @@ Features:
 - Evidence-based maintenance recommendations
 - Light and dark cockpit themes and a landscape instrument cluster
 - Fuel purchases, maintenance reminders and encrypted database backups
-- Optional one-time Pro upgrade for multi-tank comparisons
+- Saved warning details with graphs when enough readings are available
 
 Available readings depend on the vehicle and adapter. Some fuel values are estimates. TPMS requires a compatible documented configuration. Reports support inspection and do not certify vehicle safety. Set up the app while parked.

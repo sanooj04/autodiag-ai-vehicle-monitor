@@ -172,9 +172,18 @@ private fun PortraitNavigation() {
                 LiveTelemetryScreen(navController)
             }
             composable(
-                route = "${Screen.LiveTelemetry.route}/pid/{pid}",
-                arguments = listOf(navArgument("pid") { type = androidx.navigation.NavType.StringType })
-            ) { entry -> LiveTelemetryScreen(navController, entry.arguments?.getString("pid")) }
+                route = "${Screen.LiveTelemetry.route}/pid/{pid}?sensor={sensor}",
+                arguments = listOf(
+                    navArgument("pid") { type = androidx.navigation.NavType.StringType },
+                    navArgument("sensor") {
+                        type = androidx.navigation.NavType.StringType
+                        nullable = true
+                        defaultValue = null
+                    }
+                )
+            ) { entry ->
+                LiveTelemetryScreen(navController, entry.arguments?.getString("pid"), entry.arguments?.getString("sensor"))
+            }
             composable(Screen.HealthReport.route) { VehicleHealthScreen(navController) }
             composable(Screen.Diagnostics.route) { DiagnosticsScreen() }
             composable(Screen.Trips.route) { TripHistoryScreen(navController) }

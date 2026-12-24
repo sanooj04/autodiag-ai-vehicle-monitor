@@ -1,3 +1,16 @@
+# AutoDiag AI 0.9.23-rc1 verification
+
+Package `com.autodiagi.vehiclemonitor`, code 25, API 26–36 (minimum and target), Room schema 6 unchanged. Built from the local v0.9.22 work plus warning and sensor-selection fixes on top of be6a0cd.
+
+- 108 unit tests passed. Six cover session assignment and sensor-history selection.
+- Release lint completed with 21 warnings and no errors. Gradle also warns that AGP 8.7.2 predates tested support for compile SDK 36.
+- Eight isolated Android tests passed on a fresh API 37 emulator. Earlier runs on the existing emulator failed during startup, including application bind timeouts. The launcher and Bluetooth service also had failures. The exact cause remains unconfirmed.
+- The signed, minified release APK cold-launched on the fresh emulator. The UI hierarchy showed Home, Garage setup and the disconnected gauges. The full instrumentation suite used the isolated debug application.
+- Android bundletool validated the final AAB and its manifest. The JDK signed the Gradle intermediary with the same candidate key to put the manifest first. All 234 payload files matched the Gradle bundle. After compression, jarsigner verified the signature with a self-signed, untimestamped certificate. The APK signature matched the same certificate.
+- The candidate certificate SHA-256 is `4FF48E17A1712552CE06110CA15A150D6197C342C6CC8D4C24256FD631E193B4`. Check against Play before uploading. The release is local only. No Play billing verification, physical vehicle testing or Play delivery testing was performed.
+
+---
+
 # AutoDiag AI v0.9.1-alpha — Verification Report
 
 ## Build environment
