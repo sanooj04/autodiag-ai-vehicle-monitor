@@ -45,7 +45,7 @@ fun sessionEvidence(session: RecordingSessionEntity, points: List<HealthPoint>):
             }
             "0105" -> {
                 coolantMax = maxOf(coolantMax ?: p.value, p.value)
-                hot = close && p.value in 70.0..105.0
+                hot = close && p.value in 80.0..105.0
             }
         }
     }

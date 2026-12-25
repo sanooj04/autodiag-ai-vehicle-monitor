@@ -576,6 +576,8 @@ private fun ShareReport(
     samples: List<TelemetrySampleEntity>, evidence: List<RecordingEvidence>
 ) {
     val context = LocalContext.current
+    val database = remember(context) { AppDatabase.getDatabase(context) }
+    val profile by database.vehicleDao().getVehicleProfile().collectAsState(null)
     val scope = rememberCoroutineScope()
     var preview by remember { mutableStateOf<String?>(null) }
     var attach by remember { mutableStateOf(false) }
@@ -585,8 +587,41 @@ private fun ShareReport(
         attach = false
         failure = null
         preview = privateSummary(buildString {
-            appendLine("AutoDiag trip evidence")
-            appendLine(reportText)
+            appendLine("# AutoDiag — OEM-based vehicle health analysis")
+            appendLine()
+            appendLine("Act as an experienced automotive diagnostic engineer specializing in OEM service information, engine management and OBD-II diagnostics.")
+            appendLine()
+            appendLine("Analyze the attached AutoDiag report using the selected vehicle's Garage profile.")
+            appendLine()
+            appendLine("## Vehicle profile")
+            if (profile != null) {
+                appendLine("Make: ${profile?.make}, Model: ${profile?.model}, Year: ${profile?.year}, Engine: ${profile?.engineSize}, Odometer: ${profile?.odometerKm} km, Fuel: ${profile?.fuelType ?: "Unspecified"}, Transmission: ${profile?.transmission ?: "Unspecified"}")
+            } else {
+                appendLine("No vehicle profile selected in Garage.")
+            }
+            appendLine()
+            appendLine("## Analysis requirements")
+            appendLine("1. Identify the exact vehicle configuration. Do not assume that different engines, trims or regional specifications share identical reference values.")
+            appendLine("2. Compare recorded sensor readings against verified OEM specifications, service manuals and manufacturer diagnostic procedures for the same vehicle configuration. Search for authoritative sources when browsing is available and provide citations or links.")
+            appendLine("3. Account for operating conditions: cold start, warm idle, engine load, RPM, vehicle speed, ambient temperature, A/C status, transmission position and open-loop or closed-loop operation.")
+            appendLine("4. Where exact OEM limits are unavailable, distinguish between: - Verified OEM specifications. - General engineering reference ranges. - Vehicle-specific learned baselines. - Unknown or insufficient reference information.")
+            appendLine("5. Identify abnormal readings, potential faults and relationships between sensors. Do not diagnose a component from a single abnormal value or treat a missing PID as zero.")
+            appendLine("6. Evaluate data quality, including sample count, stale readings, time coverage, communication errors and incomplete DTC scans. Do not infer healthy operation during unobserved intervals.")
+            appendLine("7. Correlate findings with the vehicle's reported symptoms, mileage and previous repairs. Avoid recommending unnecessary parts replacement.")
+            appendLine()
+            appendLine("## Required output")
+            appendLine("- **Overall vehicle health:** Findings and confidence level.")
+            appendLine("- **OEM comparison table:** Parameter, measured value, applicable OEM reference, source, operating conditions and verdict.")
+            appendLine("- **Potential issues:** Supporting evidence, alternative explanations and confidence.")
+            appendLine("- **Diagnostic trouble codes:** Confirmed results and scan limitations.")
+            appendLine("- **Recommended checks:** Prioritized tests to confirm or rule out each suspected issue.")
+            appendLine("- **Missing evidence:** Additional PIDs or recording conditions required.")
+            appendLine("- **Final conclusion:** Separate confirmed faults, suspected issues and normal observations.")
+            appendLine()
+            appendLine("Never fabricate OEM specifications, sources, diagnostic codes or missing sensor readings. If the exact vehicle specification cannot be verified, state that explicitly.")
+            appendLine()
+            appendLine("## OBD report")
+            appendLine(reportText.orEmpty())
             summaries.forEach {
                 val detail = it.statusSummary ?: "min ${it.minimum.fmt()}, mean ${it.mean.fmt()}, max ${it.maximum.fmt()} ${it.unit}"
                 appendLine("${it.pid} ${it.name}: $detail (n=${it.sampleCount})")

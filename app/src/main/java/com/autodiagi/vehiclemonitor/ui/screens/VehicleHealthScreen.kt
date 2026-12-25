@@ -169,7 +169,7 @@ fun VehicleHealthScreen(navController: NavController) {
                         color = if (baseline == null) palette.warning else Electric
                     )
                     Text(
-                        "Based on this vehicle at 0 km/h with coolant at 70–105 °C. Use it to compare idle RPM over time.",
+                        "Based on this vehicle at 0 km/h with coolant at 80–105 °C. Use it to compare idle RPM over time.",
                         color = MutedText,
                         fontSize = 12.sp
                     )

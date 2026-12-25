@@ -9,7 +9,7 @@ class HealthEvidenceTest {
     private val drive = RecordingSessionEntity(1, "Honda", 0, 10000, 10000, "interrupted", 0.4, null, 5.0, 0.0)
     private val idle = drive.copy(id = 2, distanceKm = 0.0, status = "completed")
     private val cycle = listOf(HealthPoint("010C", 920.0, 0), HealthPoint("010D", 0.0, 250),
-        HealthPoint("0105", 76.0, 1400))
+        HealthPoint("0105", 82.0, 1400))
 
     @Test fun reportIncludesInterruptedAndKeepsVehicleScope() {
         val rows = listOf(drive, idle.copy(distanceKm = 1.35), drive.copy(vehicleId = "Other"),
@@ -36,7 +36,7 @@ class HealthEvidenceTest {
             cycle.take(2) + cycle.first().copy(elapsedRealtimeMillis = 900) + cycle.last(),
             cycle.map { if (it.pid == "010D") it.copy(value = 1.0) else it },
             cycle.map { if (it.pid == "010C") it.copy(value = 0.0) else it },
-            cycle.take(2) + cycle.last().copy(value = 69.0))) {
+            cycle.take(2) + cycle.last().copy(value = 79.0))) {
             assertTrue(sessionEvidence(idle, points).warmIdle.isEmpty())
         }
     }
