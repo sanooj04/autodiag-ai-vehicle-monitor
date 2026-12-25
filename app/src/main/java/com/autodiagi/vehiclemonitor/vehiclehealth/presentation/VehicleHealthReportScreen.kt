@@ -1,7 +1,8 @@
 package com.autodiagi.vehiclemonitor.vehiclehealth.presentation
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,7 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -24,6 +25,10 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.autodiagi.vehiclemonitor.data.AppDatabase
 import com.autodiagi.vehiclemonitor.vehiclehealth.domain.*
+import com.autodiagi.vehiclemonitor.vehiclehealth.export.HealthReportPdfExporter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val Night = Color(0xFF0B121D)
 private val Panel = Color(0xFF161F2D)
@@ -44,9 +49,32 @@ fun VehicleHealthReportScreen(
     val database = remember(context) { AppDatabase.getDatabase(context) }
     val viewModel = remember(context) { HealthReportViewModel(database) }
     val uiState by viewModel.uiState.collectAsState()
+    val scope = rememberCoroutineScope()
+    var exportStatus by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(vehicleId) {
         viewModel.loadAssessment(vehicleId)
+    }
+
+    val pdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        val currentAssessment = uiState.assessment
+        if (uri != null && currentAssessment != null) {
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            val profile = database.vehicleDao().getSelectedProfileOnce()
+                            HealthReportPdfExporter.exportPdf(currentAssessment, profile, out)
+                        }
+                    }
+                    exportStatus = "PDF Report Saved"
+                } catch (e: Exception) {
+                    exportStatus = "Export failed: ${e.message}"
+                }
+            }
+        }
     }
 
     Scaffold(
@@ -56,6 +84,11 @@ fun VehicleHealthReportScreen(
                 navigationIcon = {
                     IconButton(onClick = { navController.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { pdfLauncher.launch("AutoDiag-Health-Report.pdf") }) {
+                        Icon(Icons.Default.PictureAsPdf, contentDescription = "Export PDF", tint = Electric)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Night)
@@ -73,6 +106,14 @@ fun VehicleHealthReportScreen(
                 modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                exportStatus?.let { msg ->
+                    item {
+                        Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+                            Text(msg, modifier = Modifier.padding(12.dp), color = Electric, fontSize = 13.sp)
+                        }
+                    }
+                }
+
                 // 1. REPORT HEADER
                 item {
                     Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
