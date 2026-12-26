@@ -1,5 +1,6 @@
 package com.autodiagi.vehiclemonitor.vehiclehealth.presentation
 
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -17,27 +18,19 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.autodiagi.vehiclemonitor.data.AppDatabase
+import com.autodiagi.vehiclemonitor.service.ObdForegroundService
+import com.autodiagi.vehiclemonitor.ui.palette
 import com.autodiagi.vehiclemonitor.vehiclehealth.domain.*
 import com.autodiagi.vehiclemonitor.vehiclehealth.export.HealthReportPdfExporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-private val Night = Color(0xFF0B121D)
-private val Panel = Color(0xFF161F2D)
-private val MutedText = Color(0xFF94A3B8)
-private val Electric = Color(0xFF04BCE5)
-private val CriticalRed = Color(0xFFE53935)
-private val WarningOrange = Color(0xFFFB8C00)
-private val AttentionYellow = Color(0xFFFDD835)
-private val NormalGreen = Color(0xFF43A047)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,8 +42,10 @@ fun VehicleHealthReportScreen(
     val database = remember(context) { AppDatabase.getDatabase(context) }
     val viewModel = remember(context) { HealthReportViewModel(database) }
     val uiState by viewModel.uiState.collectAsState()
+    val rawState by ObdForegroundService.state.collectAsState()
     val scope = rememberCoroutineScope()
     var exportStatus by remember { mutableStateOf<String?>(null) }
+    var confirmClearCodes by remember { mutableStateOf(false) }
 
     LaunchedEffect(vehicleId) {
         viewModel.loadAssessment(vehicleId)
@@ -80,26 +75,26 @@ fun VehicleHealthReportScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Vehicle Health Assessment", color = Color.White, fontWeight = FontWeight.Bold) },
+                title = { Text("Vehicle Health Assessment", color = palette.text, fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = { navController.popBackStack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = palette.text)
                     }
                 },
                 actions = {
                     IconButton(onClick = { pdfLauncher.launch("AutoDiag-Health-Report.pdf") }) {
-                        Icon(Icons.Default.PictureAsPdf, contentDescription = "Export PDF", tint = Electric)
+                        Icon(Icons.Default.PictureAsPdf, contentDescription = "Export PDF", tint = palette.accent)
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Night)
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = palette.background)
             )
         },
-        containerColor = Night
+        containerColor = palette.background
     ) { padding ->
         val assessment = uiState.assessment
         if (uiState.isLoading || assessment == null) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Electric)
+                CircularProgressIndicator(color = palette.accent)
             }
         } else {
             LazyColumn(
@@ -108,132 +103,207 @@ fun VehicleHealthReportScreen(
             ) {
                 exportStatus?.let { msg ->
                     item {
-                        Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
-                            Text(msg, modifier = Modifier.padding(12.dp), color = Electric, fontSize = 13.sp)
+                        Card(colors = CardDefaults.cardColors(containerColor = palette.panel)) {
+                            Text(msg, modifier = Modifier.padding(12.dp), color = palette.accent, fontSize = 13.sp)
                         }
                     }
                 }
 
-                // 1. REPORT HEADER
+                // 1. REPORT HEADER & SCOPE
                 item {
-                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("AutoDiag — Health Assessment", color = Electric, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                            Text("Report ID: ${assessment.reportId.take(8)}", color = MutedText, fontSize = 12.sp)
+                    Card(colors = CardDefaults.cardColors(containerColor = palette.panel), shape = RoundedCornerShape(16.dp)) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("AutoDiag — Health Assessment Report", color = palette.accent, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text("Report ID: ${assessment.reportId.take(8)}", color = palette.muted, fontSize = 12.sp)
+                            Text(assessment.sessionScopeText, color = palette.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            TextButton(onClick = { navController.navigate("trips") }) {
+                                Text("View Source Trips & Full Telemetry →", color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
 
-                // 2. OVERALL VEHICLE HEALTH
+                // 2. OBD SCAN & DTC ACTIONS (QUICK SCAN, DEEP SCAN, CLEAR DTCS)
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = palette.panel), shape = RoundedCornerShape(16.dp)) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("OBD SCAN & DTC CONTROLS", color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            if (rawState.scanInProgress || rawState.clearInProgress) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = palette.accent)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text(if (rawState.clearInProgress) "Clearing DTCs..." else "Scanning ECU...", color = palette.muted, fontSize = 12.sp)
+                                    TextButton(onClick = {
+                                        context.startForegroundService(Intent(context, ObdForegroundService::class.java).setAction(ObdForegroundService.ACTION_CANCEL_SCAN))
+                                    }) { Text("Cancel") }
+                                }
+                            } else {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            context.startForegroundService(Intent(context, ObdForegroundService::class.java).setAction(ObdForegroundService.ACTION_QUICK_SCAN))
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent)
+                                    ) { Text("Quick Scan", fontSize = 12.sp) }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            context.startForegroundService(Intent(context, ObdForegroundService::class.java).setAction(ObdForegroundService.ACTION_DEEP_SCAN))
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Deep Scan", fontSize = 12.sp) }
+
+                                    OutlinedButton(
+                                        onClick = { confirmClearCodes = true },
+                                        modifier = Modifier.weight(1f),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.critical)
+                                    ) { Text("Clear DTCs", fontSize = 12.sp) }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. OVERALL VEHICLE HEALTH
                 item {
                     val statusColor = when (assessment.overallStatus) {
-                        OverallHealthStatus.CRITICAL -> CriticalRed
-                        OverallHealthStatus.WARNING -> WarningOrange
-                        OverallHealthStatus.ATTENTION_REQUIRED -> AttentionYellow
-                        OverallHealthStatus.HEALTHY -> NormalGreen
+                        OverallHealthStatus.CRITICAL -> palette.critical
+                        OverallHealthStatus.WARNING -> palette.warning
+                        OverallHealthStatus.ATTENTION_REQUIRED -> palette.warning
+                        OverallHealthStatus.HEALTHY -> palette.positive
                     }
-                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+                    Card(colors = CardDefaults.cardColors(containerColor = palette.panel), shape = RoundedCornerShape(18.dp)) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("OVERALL VEHICLE HEALTH", color = MutedText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("OVERALL VEHICLE HEALTH", color = palette.muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(assessment.overallStatus.name.replace("_", " "), color = statusColor, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                                Text("(Confidence: ${assessment.overallConfidence.name})", color = MutedText, fontSize = 12.sp)
+                                Text("(Confidence: ${assessment.overallConfidence.name})", color = palette.muted, fontSize = 12.sp)
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Critical: ${assessment.criticalCount}", color = CriticalRed, fontSize = 12.sp)
-                                Text("Warnings: ${assessment.warningCount}", color = WarningOrange, fontSize = 12.sp)
-                                Text("Attention: ${assessment.attentionCount}", color = AttentionYellow, fontSize = 12.sp)
-                                Text("Normal: ${assessment.normalCount}", color = NormalGreen, fontSize = 12.sp)
+                                Text("Critical: ${assessment.criticalCount}", color = palette.critical, fontSize = 12.sp)
+                                Text("Warnings: ${assessment.warningCount}", color = palette.warning, fontSize = 12.sp)
+                                Text("Attention: ${assessment.attentionCount}", color = palette.warning, fontSize = 12.sp)
+                                Text("Normal: ${assessment.normalCount}", color = palette.positive, fontSize = 12.sp)
                             }
                         }
                     }
                 }
 
-                // 3. WARNINGS & ALARMS
+                // 4. WARM IDLE & ABNORMALITY HISTORY
                 item {
-                    Text("WARNINGS & ALARMS", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Card(colors = CardDefaults.cardColors(containerColor = palette.panel), shape = RoundedCornerShape(16.dp)) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("WARM IDLE BASELINE & ABNORMALITIES", color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(assessment.warmIdleReferenceText, color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            HorizontalDivider(color = palette.edge, modifier = Modifier.padding(vertical = 4.dp))
+                            Text("Historical Abnormality Events:", color = palette.muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(assessment.abnormalityHistoryText, color = palette.text, fontSize = 12.sp)
+                        }
+                    }
+                }
+
+                // 5. WARNINGS & ALARMS
+                item {
+                    Text("WARNINGS & ALARMS", color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 }
                 if (assessment.findings.isEmpty()) {
                     item {
-                        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(12.dp)) {
-                            Text("No immediate alarms detected in the recorded evidence.", modifier = Modifier.padding(14.dp), color = NormalGreen, fontSize = 13.sp)
+                        Card(colors = CardDefaults.cardColors(containerColor = palette.panel), shape = RoundedCornerShape(12.dp)) {
+                            Text("No immediate alarms detected in the recorded evidence.", modifier = Modifier.padding(14.dp), color = palette.positive, fontSize = 13.sp)
                         }
                     }
                 } else {
                     items(assessment.findings) { finding ->
                         val cardColor = when (finding.severity) {
-                            HealthSeverity.CRITICAL -> CriticalRed
-                            HealthSeverity.WARNING -> WarningOrange
-                            HealthSeverity.ATTENTION -> AttentionYellow
-                            else -> MutedText
+                            HealthSeverity.CRITICAL -> palette.critical
+                            HealthSeverity.WARNING -> palette.warning
+                            HealthSeverity.ATTENTION -> palette.warning
+                            else -> palette.muted
                         }
-                        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp)) {
+                        Card(colors = CardDefaults.cardColors(containerColor = palette.panel), shape = RoundedCornerShape(14.dp)) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("[${finding.severity.name}] ${finding.title}", color = cardColor, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Text("System: ${finding.systemAffected} | Measured: ${finding.measuredValueText}", color = Color.White, fontSize = 13.sp)
-                                Text("OEM Spec: ${finding.oemReferenceText}", color = MutedText, fontSize = 12.sp)
-                                Text("Explanation: ${finding.explanation}", color = MutedText, fontSize = 12.sp)
-                                Text("Action: ${finding.recommendedAction}", color = Electric, fontSize = 12.sp)
+                                Text("System: ${finding.systemAffected} | Measured: ${finding.measuredValueText}", color = palette.text, fontSize = 13.sp)
+                                Text("OEM Spec: ${finding.oemReferenceText}", color = palette.muted, fontSize = 12.sp)
+                                Text("Explanation: ${finding.explanation}", color = palette.muted, fontSize = 12.sp)
+                                Text("Action: ${finding.recommendedAction}", color = palette.accent, fontSize = 12.sp)
                             }
                         }
                     }
                 }
 
-                // 4. NORMAL OBSERVATIONS
+                // 6. NORMAL OBSERVATIONS
                 item {
-                    Text("NORMAL OBSERVATIONS", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(top = 6.dp)) {
+                    Text("NORMAL OBSERVATIONS", color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Card(colors = CardDefaults.cardColors(containerColor = palette.panel), shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(top = 6.dp)) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (assessment.normalObservations.isEmpty()) {
-                                Text("No verified normal baselines recorded in this session.", color = MutedText, fontSize = 12.sp)
+                                Text("No verified normal baselines recorded in this session.", color = palette.muted, fontSize = 12.sp)
                             } else {
                                 assessment.normalObservations.forEach { obs ->
-                                    Text("✓ $obs", color = NormalGreen, fontSize = 13.sp)
+                                    Text("✓ $obs", color = palette.positive, fontSize = 13.sp)
                                 }
                             }
                         }
                     }
                 }
 
-                // 5. DETAILED HEALTH ANALYSIS (Expandable Cards)
+                // 7. DETAILED HEALTH ANALYSIS (Expandable Cards)
                 item {
-                    Text("DETAILED HEALTH ANALYSIS", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text("DETAILED HEALTH ANALYSIS", color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 }
                 items(assessment.detailedSystems) { detail ->
                     var expanded by remember { mutableStateOf(false) }
                     Card(
                         modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
-                        colors = CardDefaults.cardColors(containerColor = Panel),
+                        colors = CardDefaults.cardColors(containerColor = palette.panel),
                         shape = RoundedCornerShape(14.dp)
                     ) {
                         Column(Modifier.padding(14.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text(detail.systemName, color = Color.White, fontWeight = FontWeight.Bold)
-                                Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null, tint = Electric)
+                                Text(detail.systemName, color = palette.text, fontWeight = FontWeight.Bold)
+                                Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null, tint = palette.accent)
                             }
                             AnimatedVisibility(visible = expanded) {
                                 Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("Status: ${detail.severity.name}", color = NormalGreen, fontSize = 12.sp)
-                                    Text(detail.explanation, color = MutedText, fontSize = 12.sp)
-                                    detail.measurements.forEach { m -> Text("• $m", color = Color.White, fontSize = 12.sp) }
+                                    Text("Status: ${detail.severity.name}", color = palette.positive, fontSize = 12.sp)
+                                    Text(detail.explanation, color = palette.muted, fontSize = 12.sp)
+                                    detail.measurements.forEach { m -> Text("• $m", color = palette.text, fontSize = 12.sp) }
                                 }
                             }
                         }
                     }
                 }
 
-                // 6. RECOMMENDED ACTIONS
+                // 8. RECOMMENDED ACTIONS
                 item {
-                    Text("RECOMMENDED ACTIONS", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(top = 6.dp)) {
+                    Text("RECOMMENDED ACTIONS", color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Card(colors = CardDefaults.cardColors(containerColor = palette.panel), shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(top = 6.dp)) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             assessment.topNextSteps.forEachIndexed { index, step ->
-                                Text("${index + 1}. $step", color = Color.White, fontSize = 13.sp)
+                                Text("${index + 1}. $step", color = palette.text, fontSize = 13.sp)
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (confirmClearCodes) {
+        AlertDialog(
+            onDismissRequest = { confirmClearCodes = false },
+            title = { Text("Clear Fault Codes (Mode 04)") },
+            text = { Text("Only clear DTCs while parked with ignition ON and engine OFF. This resets emission monitor readiness.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClearCodes = false
+                    context.startForegroundService(Intent(context, ObdForegroundService::class.java).setAction(ObdForegroundService.ACTION_CLEAR_CODES))
+                }) { Text("Clear Codes", color = palette.critical) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearCodes = false }) { Text("Cancel") }
+            }
+        )
     }
 }

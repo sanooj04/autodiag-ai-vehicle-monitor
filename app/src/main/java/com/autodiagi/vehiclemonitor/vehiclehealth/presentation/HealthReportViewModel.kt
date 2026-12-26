@@ -32,8 +32,16 @@ class HealthReportViewModel(
             val session = sessions.firstOrNull()
             val samples = session?.let { database.telemetryDao().getSamplesForSessionOnce(it.id) } ?: emptyList()
             val scans = database.diagnosticScanDao().getAllScans().first().filter { it.vehicleId == vehicleId }
+            val abnormalities = vehicleId?.let { database.vehicleAbnormalityDao().getForVehicle(it).first() } ?: emptyList()
 
-            val assessment = engine.assessHealth(profile, session, samples, scans)
+            val assessment = engine.assessHealth(
+                profile = profile,
+                session = session,
+                samples = samples,
+                scans = scans,
+                abnormalityEvents = abnormalities,
+                totalSessionCount = sessions.size
+            )
             _uiState.value = HealthReportUiState(isLoading = false, assessment = assessment)
         }
     }

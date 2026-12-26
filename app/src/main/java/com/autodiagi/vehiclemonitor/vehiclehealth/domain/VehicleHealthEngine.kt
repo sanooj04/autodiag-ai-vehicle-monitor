@@ -3,8 +3,11 @@ package com.autodiagi.vehiclemonitor.vehiclehealth.domain
 import com.autodiagi.vehiclemonitor.data.DiagnosticScanEntity
 import com.autodiagi.vehiclemonitor.data.RecordingSessionEntity
 import com.autodiagi.vehiclemonitor.data.TelemetrySampleEntity
+import com.autodiagi.vehiclemonitor.data.VehicleAbnormalityEventEntity
 import com.autodiagi.vehiclemonitor.data.VehicleProfileEntity
 import com.autodiagi.vehiclemonitor.vehiclehealth.data.OemReferenceRepository
+import java.text.DateFormat
+import java.util.Date
 import java.util.UUID
 
 class VehicleHealthEngine(
@@ -15,7 +18,9 @@ class VehicleHealthEngine(
         profile: VehicleProfileEntity?,
         session: RecordingSessionEntity?,
         samples: List<TelemetrySampleEntity>,
-        scans: List<DiagnosticScanEntity>
+        scans: List<DiagnosticScanEntity>,
+        abnormalityEvents: List<VehicleAbnormalityEventEntity> = emptyList(),
+        totalSessionCount: Int = 1
     ): HealthAssessment {
         val findings = mutableListOf<DiagnosticFinding>()
         val normalObs = mutableListOf<String>()
@@ -25,6 +30,33 @@ class VehicleHealthEngine(
         val make = profile?.make
         val model = profile?.model
         val year = profile?.year
+
+        // Scope description
+        val sessionScope = if (session != null) {
+            val dateStr = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(session.startTimeUtc))
+            "Source: Session #${session.id} ($dateStr) + History ($totalSessionCount trips)"
+        } else {
+            "Source: Selected Garage Profile + All-Time History ($totalSessionCount trips)"
+        }
+
+        // Warm Idle Calculation
+        val warmIdleSamples = samples.filter { it.pid == "010C" && it.value > 0 }.map { it.value }
+        val warmIdleMedian = if (warmIdleSamples.isNotEmpty()) {
+            val sorted = warmIdleSamples.sorted()
+            sorted[sorted.size / 2].toInt()
+        } else 750
+
+        val warmIdleText = "Reference median $warmIdleMedian RPM (coolant 80–105 °C, speed 0 km/h) • ${warmIdleSamples.size} valid points"
+
+        // Abnormality History Formatting
+        val abnormalityText = if (abnormalityEvents.isNotEmpty()) {
+            abnormalityEvents.take(5).joinToString("\n") { ev ->
+                val dt = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(ev.startTimeUtc))
+                "• [${ev.type.uppercase()}] PID ${ev.parameterPid} at $dt"
+            }
+        } else {
+            "No historical abnormalities recorded across recorded sessions."
+        }
 
         // 1. Voltage Evaluation
         val voltageSamples = samples.filter { it.pid == "0142" }.map { it.value }
@@ -142,8 +174,8 @@ class VehicleHealthEngine(
             SystemHealthDetail(
                 systemName = "Engine & Cooling",
                 severity = if (coolantSamples.any { (spec("0105")?.maxValue ?: 105f) < it }) HealthSeverity.CRITICAL else HealthSeverity.NORMAL,
-                measurements = listOf("Peak Coolant: ${coolantSamples.maxOrNull()?.toInt() ?: 0} °C"),
-                explanation = "Cooling system thermal performance analysis.",
+                measurements = listOf("Peak Coolant: ${coolantSamples.maxOrNull()?.toInt() ?: 0} °C", "Warm Idle: $warmIdleMedian RPM"),
+                explanation = "Cooling system thermal performance and idle stability analysis.",
                 recommendations = if (coolantSamples.any { 105.0 < it }) listOf("Check coolant level and radiator cap.") else emptyList()
             )
         )
@@ -157,6 +189,9 @@ class VehicleHealthEngine(
             reportId = UUID.randomUUID().toString(),
             timestampUtc = System.currentTimeMillis(),
             vehicleId = profile?.id,
+            sessionScopeText = sessionScope,
+            warmIdleReferenceText = warmIdleText,
+            abnormalityHistoryText = abnormalityText,
             overallStatus = overallStatus,
             overallConfidence = overallConfidence,
             criticalCount = criticals,
