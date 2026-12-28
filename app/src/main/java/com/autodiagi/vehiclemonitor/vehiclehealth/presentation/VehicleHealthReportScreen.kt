@@ -181,37 +181,22 @@ fun VehicleHealthReportScreen(
                                     Icon(Icons.Default.Refresh, contentDescription = "Refresh vehicle photos", tint = palette.accent, modifier = Modifier.size(18.dp))
                                 }
                             }
-                            if (uiState.carPhoto != null || uiState.enginePhoto != null || uiState.isLoadingPhotos) {
+                            if (uiState.carPhoto != null || uiState.isLoadingPhotos) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    if (uiState.carPhoto != null || uiState.isLoadingPhotos) {
-                                        VehiclePhotoSlot(
-                                            contentDesc = vehicleTitle,
-                                            bitmap = uiState.carPhoto,
-                                            isLoading = uiState.isLoadingPhotos,
-                                            modifier = Modifier.weight(1f),
-                                            onClick = {
-                                                uiState.carPhoto?.let { bmp ->
-                                                    previewPhoto = Triple(vehicleTitle, bmp, uiState.carPhotoSource)
-                                                }
+                                    VehiclePhotoSlot(
+                                        contentDesc = vehicleTitle,
+                                        bitmap = uiState.carPhoto,
+                                        isLoading = uiState.isLoadingPhotos,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        onClick = {
+                                            uiState.carPhoto?.let { bmp ->
+                                                previewPhoto = Triple(vehicleTitle, bmp, uiState.carPhotoSource)
                                             }
-                                        )
-                                    }
-                                    if (uiState.enginePhoto != null) {
-                                        VehiclePhotoSlot(
-                                            contentDesc = "$vehicleTitle engine",
-                                            bitmap = uiState.enginePhoto,
-                                            isLoading = false,
-                                            modifier = Modifier.weight(1f),
-                                            onClick = {
-                                                uiState.enginePhoto?.let { bmp ->
-                                                    previewPhoto = Triple("$vehicleTitle — Engine", bmp, uiState.enginePhotoSource)
-                                                }
-                                            }
-                                        )
-                                    }
+                                        }
+                                    )
                                 }
                             }
                             Text("Report ID: ${assessment.reportId.take(8)}", color = palette.muted, fontSize = 12.sp)

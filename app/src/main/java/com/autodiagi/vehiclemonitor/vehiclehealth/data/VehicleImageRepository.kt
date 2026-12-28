@@ -4,8 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -17,9 +15,7 @@ import kotlin.math.max
 
 data class VehiclePhotos(
     val carBitmap: Bitmap? = null,
-    val engineBitmap: Bitmap? = null,
-    val carSourceLabel: String? = null,
-    val engineSourceLabel: String? = null
+    val carSourceLabel: String? = null
 )
 
 class VehicleImageRepository {
@@ -107,47 +103,26 @@ class VehicleImageRepository {
         val cacheDir = File(context.cacheDir, "vehicle_photos").apply { mkdirs() }
         val key = buildCacheKey(year, cleanMake, cleanModel, engineSize)
         val carFile = File(cacheDir, "${key}_car.jpg")
-        val engineFile = File(cacheDir, "${key}_engine.jpg")
 
         if (forceRefresh) {
             carFile.delete()
-            engineFile.delete()
+        } else {
+            val cached = decodeFileIfValid(carFile)
+            if (cached != null) {
+                return@withContext VehiclePhotos(carBitmap = cached, carSourceLabel = "Cached Photo")
+            }
         }
 
-        coroutineScope {
-            val carDeferred = async {
-                val cached = decodeFileIfValid(carFile)
-                if (cached != null) return@async cached to "Cached (Wikipedia)"
-                val fetched = fetchCarBitmap(year, cleanMake, cleanModel)
-                if (fetched != null) {
-                    saveBitmapToCache(fetched, carFile)
-                    fetched to "Wikipedia"
-                } else null to null
-            }
-
-            val engineDeferred = async {
-                val cached = decodeFileIfValid(engineFile)
-                if (cached != null) return@async cached to "Cached (Wikimedia Commons)"
-                val fetched = fetchEngineBitmap(cleanMake, cleanModel, engineSize)
-                if (fetched != null) {
-                    saveBitmapToCache(fetched, engineFile)
-                    fetched to "Wikimedia Commons"
-                } else null to null
-            }
-
-            val (carBmp, carSrc) = carDeferred.await()
-            val (engBmp, engSrc) = engineDeferred.await()
-            VehiclePhotos(
-                carBitmap = carBmp,
-                engineBitmap = engBmp,
-                carSourceLabel = carSrc,
-                engineSourceLabel = engSrc
-            )
+        val fetched = fetchCarBitmap(year, cleanMake, cleanModel)
+        if (fetched != null) {
+            saveBitmapToCache(fetched, carFile)
+            VehiclePhotos(carBitmap = fetched, carSourceLabel = "Wikimedia / Wikipedia")
+        } else {
+            VehiclePhotos(carBitmap = null, carSourceLabel = null)
         }
     }
 
     private fun fetchCarBitmap(year: Int?, make: String, model: String): Bitmap? {
-        // 1. Prefer exact model-year photo from Wikimedia Commons when year is provided
         if (year != null && year > 0 && make.isNotBlank() && model.isNotBlank()) {
             val exactQuery = "$year $make $model".trim()
             val encoded = URLEncoder.encode(exactQuery, "UTF-8")
@@ -161,41 +136,17 @@ class VehicleImageRepository {
                 if (bmp != null) return bmp
             }
         }
-        // 2. Fallback to Wikipedia article thumbnail
+
         val queries = listOfNotNull(
             year?.takeIf { it > 0 }?.let { "$it $make $model".trim() },
             "$make $model".trim()
         ).distinct()
+
         for (q in queries) {
             val encoded = URLEncoder.encode(q, "UTF-8")
             val apiUrl = "https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=$encoded&gsrlimit=3&prop=pageimages&piprop=thumbnail&pithumbsize=800&format=json"
             val json = httpGetText(apiUrl) ?: continue
             val imgUrl = extractWikipediaThumbnailUrl(json) ?: continue
-            val bmp = httpGetBitmap(imgUrl)
-            if (bmp != null) return bmp
-        }
-        return null
-    }
-
-    private fun fetchEngineBitmap(make: String, model: String, engineSize: String?): Bitmap? {
-        val cleanEngine = engineSize?.trim().orEmpty()
-        val displacementToken = Regex("""\d+(\.\d+)?""").find(cleanEngine)?.value
-        val queries = listOfNotNull(
-            if (cleanEngine.isNotBlank()) "$make $model $cleanEngine engine".trim() else null,
-            "$make $model engine".trim(),
-            if (cleanEngine.isNotBlank()) "$make $cleanEngine engine".trim() else null
-        ).distinct()
-        val required = listOfNotNull(make.ifBlank { null })
-        val anyEngineToken = listOfNotNull("engine", "motor", displacementToken)
-        for (q in queries) {
-            val encoded = URLEncoder.encode(q, "UTF-8")
-            val apiUrl = "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=$encoded&gsrlimit=8&prop=imageinfo&iiprop=url|mime&iiurlwidth=800&format=json"
-            val json = httpGetText(apiUrl) ?: continue
-            val imgUrl = extractCommonsImageUrl(
-                json = json,
-                requiredTokens = required,
-                anyTokens = anyEngineToken
-            ) ?: continue
             val bmp = httpGetBitmap(imgUrl)
             if (bmp != null) return bmp
         }

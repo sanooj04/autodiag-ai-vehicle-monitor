@@ -24,9 +24,7 @@ data class HealthReportUiState(
     val error: String? = null,
     val lastUpdatedUtc: Long? = null,
     val carPhoto: Bitmap? = null,
-    val enginePhoto: Bitmap? = null,
     val carPhotoSource: String? = null,
-    val enginePhotoSource: String? = null,
     val isLoadingPhotos: Boolean = false
 )
 
@@ -67,7 +65,6 @@ class HealthReportViewModel(
                 ?.putStringSet(aKey, getStoredIds(aKey) - findingId)
                 ?.apply()
 
-            // Keep open alerts / abnormality records in sync when resolved from Health Report
             val now = System.currentTimeMillis()
             if (findingId == "abnormality_coolant_over_temp" || findingId == "coolant_over_temp") {
                 database.vehicleAlertDao().resolveByType(targetId, "COOLANT_OVER_TEMPERATURE", now)
@@ -121,7 +118,7 @@ class HealthReportViewModel(
                         lastUpdatedUtc = System.currentTimeMillis()
                     )
                 }
-                if (appContext != null && (_uiState.value.carPhoto == null && _uiState.value.enginePhoto == null)) {
+                if (appContext != null && _uiState.value.carPhoto == null) {
                     refreshVehiclePhotos(forceRefresh = false)
                 }
             }.onFailure { e ->
@@ -154,9 +151,7 @@ class HealthReportViewModel(
             _uiState.update {
                 it.copy(
                     carPhoto = photos?.carBitmap ?: it.carPhoto,
-                    enginePhoto = photos?.engineBitmap ?: it.enginePhoto,
                     carPhotoSource = photos?.carSourceLabel ?: it.carPhotoSource,
-                    enginePhotoSource = photos?.engineSourceLabel ?: it.enginePhotoSource,
                     isLoadingPhotos = false
                 )
             }
