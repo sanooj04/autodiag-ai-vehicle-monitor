@@ -5,10 +5,12 @@ import androidx.lifecycle.viewModelScope
 import com.autodiagi.vehiclemonitor.data.AppDatabase
 import com.autodiagi.vehiclemonitor.vehiclehealth.domain.HealthAssessment
 import com.autodiagi.vehiclemonitor.vehiclehealth.domain.VehicleHealthEngine
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class HealthReportUiState(
@@ -28,22 +30,26 @@ class HealthReportViewModel(
     val uiState: StateFlow<HealthReportUiState> = _uiState.asStateFlow()
 
     fun loadAssessment(vehicleId: String?, isRefresh: Boolean = false) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(
-                isLoading = !isRefresh && _uiState.value.assessment == null,
-                isRefreshing = isRefresh,
-                error = null
-            )
-            try {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update {
+                it.copy(
+                    isLoading = !isRefresh && it.assessment == null,
+                    isRefreshing = isRefresh,
+                    error = null
+                )
+            }
+            runCatching {
                 val profile = database.vehicleDao().getSelectedProfileOnce()
                 val targetId = vehicleId ?: profile?.id
-                val sessions = database.recordingSessionDao().savedFor(targetId).first()
+                val sessions = if (targetId != null) {
+                    database.recordingSessionDao().savedFor(targetId).firstOrNull() ?: emptyList()
+                } else emptyList()
                 val session = sessions.firstOrNull()
                 val samples = session?.let { database.telemetryDao().getSamplesForSessionOnce(it.id) } ?: emptyList()
-                val scans = database.diagnosticScanDao().getAllScans().first().filter { it.vehicleId == targetId }
-                val abnormalities = targetId?.let { database.vehicleAbnormalityDao().getForVehicle(it).first() } ?: emptyList()
+                val scans = database.diagnosticScanDao().getAllScans().firstOrNull()?.filter { it.vehicleId == targetId } ?: emptyList()
+                val abnormalities = targetId?.let { database.vehicleAbnormalityDao().getForVehicle(it).firstOrNull() } ?: emptyList()
 
-                val assessment = engine.assessHealth(
+                engine.assessHealth(
                     profile = profile,
                     session = session,
                     samples = samples,
@@ -51,19 +57,24 @@ class HealthReportViewModel(
                     abnormalityEvents = abnormalities,
                     totalSessionCount = sessions.size
                 )
-                _uiState.value = HealthReportUiState(
-                    isLoading = false,
-                    isRefreshing = false,
-                    assessment = assessment,
-                    error = null,
-                    lastUpdatedUtc = System.currentTimeMillis()
-                )
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    isRefreshing = false,
-                    error = e.message ?: "Failed to load vehicle health assessment."
-                )
+            }.onSuccess { assessment ->
+                _uiState.update {
+                    HealthReportUiState(
+                        isLoading = false,
+                        isRefreshing = false,
+                        assessment = assessment,
+                        error = null,
+                        lastUpdatedUtc = System.currentTimeMillis()
+                    )
+                }
+            }.onFailure { e ->
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        isRefreshing = false,
+                        error = e.message ?: "Failed to load vehicle health assessment."
+                    )
+                }
             }
         }
     }
