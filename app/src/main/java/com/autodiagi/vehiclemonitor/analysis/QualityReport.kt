@@ -37,7 +37,7 @@ fun qualityReport(samples: List<TelemetrySampleEntity>, evidence: List<Recording
         appendLine("Speed · ${coverage.weightedMean.show()} km/h time-weighted over covered intervals")
         appendLine("Sample mean · ${coverage.sampleMean.show()} km/h · n=${coverage.acceptedSamples}")
         if (duration > 0 && coverage.speedDistanceKm != null)
-            append("Covered km ÷ full session time · ${(coverage.speedDistanceKm!! * 3600000 / duration).show()} km/h (gaps excluded from distance)")
+            append("Covered km ÷ full session time · ${((coverage.speedDistanceKm ?: 0.0) * 3600000 / duration).show()} km/h (gaps excluded from distance)")
     }
     sections["Quality & coverage"] = buildString {
         appendLine(requestSummary(evidence))

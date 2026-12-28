@@ -146,8 +146,8 @@ object CsvSessionAnalyzer {
                 name = key.third,
                 unit = key.second,
                 sampleCount = values.size,
-                minimum = values.minOrNull()!!,
-                maximum = values.maxOrNull()!!,
+                minimum = values.minOrNull() ?: 0.0,
+                maximum = values.maxOrNull() ?: 0.0,
                 mean = values.average(),
                 measuredRateHz = intervals.takeIf { it.isNotEmpty() }?.let { 1000.0 / it.average() },
                 coverageSeconds = intervals.sum() / 1000.0

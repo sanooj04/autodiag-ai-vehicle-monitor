@@ -29,6 +29,7 @@ object TelemetrySummaryCalculator {
                 }.sortedBy { it.elapsedRealtimeMillis }
                 if (ordered.isEmpty()) return@mapNotNull null
                 val values = ordered.map { it.value }
+                if (values.isEmpty()) return@mapNotNull null
                 val mean = values.average()
                 val variance = values.map { (it - mean) * (it - mean) }.average()
                 val spanMillis = ordered.last().elapsedRealtimeMillis - ordered.first().elapsedRealtimeMillis
@@ -38,8 +39,8 @@ object TelemetrySummaryCalculator {
                     name = key.second,
                     unit = key.third,
                     sampleCount = values.size,
-                    minimum = values.minOrNull()!!,
-                    maximum = values.maxOrNull()!!,
+                    minimum = values.minOrNull() ?: 0.0,
+                    maximum = values.maxOrNull() ?: 0.0,
                     mean = mean,
                     median = if (values.size % 2 == 0) {
                         (values.sorted()[values.size / 2 - 1] + values.sorted()[values.size / 2]) / 2.0

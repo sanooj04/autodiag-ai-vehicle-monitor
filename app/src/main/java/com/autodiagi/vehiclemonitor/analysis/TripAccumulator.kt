@@ -36,12 +36,14 @@ class TripAccumulator(
         lastTimeMillis = end
         val ds = speedAt?.let { t -> speedTime?.let { t - it } }
         val df = fuelAt?.let { t -> fuelTime?.let { t - it } }
-        if (ds != null && ds in 1..maximumIntegrationGapMillis && speed != null && previousSpeedKmh != null) {
-            distanceKm += (previousSpeedKmh!! + speed) * ds / 7200000.0
+        val prevSpeed = previousSpeedKmh
+        val prevFuel = previousFuelRateLph
+        if (ds != null && ds in 1..maximumIntegrationGapMillis && speed != null && prevSpeed != null) {
+            distanceKm += (prevSpeed + speed) * ds / 7200000.0
             distanceCoverageSeconds += ds / 1000.0
         }
-        if (df != null && df in 1..maximumIntegrationGapMillis && fuel != null && previousFuelRateLph != null) {
-            fuelLiters += (previousFuelRateLph!! + fuel) * df / 7200000.0
+        if (df != null && df in 1..maximumIntegrationGapMillis && fuel != null && prevFuel != null) {
+            fuelLiters += (prevFuel + fuel) * df / 7200000.0
             fuelCoverageSeconds += df / 1000.0
         }
         if (speedAt != null) { speedTime = speedAt; previousSpeedKmh = speed }
@@ -59,18 +61,21 @@ class TripAccumulator(
             intervalMillis in 1..maximumIntegrationGapMillis
         ) {
             val hours = intervalMillis / 3_600_000.0
-            if (previousSpeedKmh != null && speed != null) {
-                distanceKm += (previousSpeedKmh!! + speed) / 2.0 * hours
+            val prevSpeed = previousSpeedKmh
+            val prevFuel = previousFuelRateLph
+            if (prevSpeed != null && speed != null) {
+                distanceKm += (prevSpeed + speed) / 2.0 * hours
                 distanceCoverageSeconds += intervalMillis / 1000.0
             }
-            if (previousFuelRateLph != null && fuelRate != null) {
-                fuelLiters += (previousFuelRateLph!! + fuelRate) / 2.0 * hours
+            if (prevFuel != null && fuelRate != null) {
+                fuelLiters += (prevFuel + fuelRate) / 2.0 * hours
                 fuelCoverageSeconds += intervalMillis / 1000.0
             }
         }
 
         if (firstTimeMillis == null) firstTimeMillis = elapsedRealtimeMillis
-        if (lastTimeMillis == null || elapsedRealtimeMillis > lastTimeMillis!!) {
+        val currentLast = lastTimeMillis
+        if (currentLast == null || elapsedRealtimeMillis > currentLast) {
             lastTimeMillis = elapsedRealtimeMillis
             previousTimeMillis = elapsedRealtimeMillis
             previousSpeedKmh = speed
@@ -79,8 +84,10 @@ class TripAccumulator(
     }
 
     fun totals(): TripTotals {
-        val elapsed = if (firstTimeMillis == null || lastTimeMillis == null) 0.0
-        else max(0L, lastTimeMillis!! - firstTimeMillis!!).toDouble() / 1000.0
+        val first = firstTimeMillis
+        val last = lastTimeMillis
+        val elapsed = if (first == null || last == null) 0.0
+        else max(0L, last - first).toDouble() / 1000.0
         return TripTotals(distanceKm, fuelLiters, distanceCoverageSeconds, fuelCoverageSeconds, elapsed)
     }
 }

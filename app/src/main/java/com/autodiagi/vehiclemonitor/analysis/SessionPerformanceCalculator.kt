@@ -31,7 +31,7 @@ internal class TripBenchmarks(completed: List<Pair<SessionPerformance, TripEcono
         it.distance >= 0.1 && it.liters > 0 && it.kmPerLiter.isFinite()
     }
     val best = economy.filter { it.partialPercent == null }.maxByOrNull { it.kmPerLiter }
-    val partial = economy.filter { it.partialPercent != null }.maxByOrNull { it.partialPercent!! }
+    val partial = economy.filter { it.partialPercent != null }.maxByOrNull { it.partialPercent ?: 0 }
     val sprintNote = when {
         sprint != null -> null
         peak == null -> "No speed readings recorded."
