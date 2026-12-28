@@ -11,5 +11,7 @@ data class DiagnosticFinding(
     val explanation: String,
     val impactText: String,
     val recommendedAction: String,
-    val isDtcCode: Boolean = false
+    val isDtcCode: Boolean = false,
+    val isAcknowledged: Boolean = false,
+    val isResolved: Boolean = false
 )

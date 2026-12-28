@@ -1,8 +1,12 @@
 package com.autodiagi.vehiclemonitor.vehiclehealth.presentation
 
+import android.content.Context
+import android.content.SharedPreferences
+import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.autodiagi.vehiclemonitor.data.AppDatabase
+import com.autodiagi.vehiclemonitor.vehiclehealth.data.VehicleImageRepository
 import com.autodiagi.vehiclemonitor.vehiclehealth.domain.HealthAssessment
 import com.autodiagi.vehiclemonitor.vehiclehealth.domain.VehicleHealthEngine
 import kotlinx.coroutines.Dispatchers
@@ -18,16 +22,64 @@ data class HealthReportUiState(
     val isRefreshing: Boolean = false,
     val assessment: HealthAssessment? = null,
     val error: String? = null,
-    val lastUpdatedUtc: Long? = null
+    val lastUpdatedUtc: Long? = null,
+    val carPhoto: Bitmap? = null,
+    val enginePhoto: Bitmap? = null,
+    val carPhotoSource: String? = null,
+    val enginePhotoSource: String? = null,
+    val isLoadingPhotos: Boolean = false
 )
 
 class HealthReportViewModel(
     private val database: AppDatabase,
-    private val engine: VehicleHealthEngine = VehicleHealthEngine()
+    private val engine: VehicleHealthEngine = VehicleHealthEngine(),
+    private val prefs: SharedPreferences? = null,
+    private val imageRepository: VehicleImageRepository = VehicleImageRepository(),
+    private val appContext: Context? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HealthReportUiState())
     val uiState: StateFlow<HealthReportUiState> = _uiState.asStateFlow()
+
+    private fun ackKey(vehicleId: String?) = "ack_${vehicleId ?: "default"}"
+    private fun resolvedKey(vehicleId: String?) = "resolved_${vehicleId ?: "default"}"
+
+    private fun getStoredIds(key: String): Set<String> =
+        prefs?.getStringSet(key, emptySet())?.toSet() ?: emptySet()
+
+    fun acknowledgeFinding(vehicleId: String?, findingId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val targetId = vehicleId ?: database.vehicleDao().getSelectedProfileOnce()?.id
+            val key = ackKey(targetId)
+            val updated = getStoredIds(key) + findingId
+            prefs?.edit()?.putStringSet(key, updated)?.apply()
+            loadAssessment(targetId, isRefresh = true)
+        }
+    }
+
+    fun resolveFinding(vehicleId: String?, findingId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val targetId = vehicleId ?: database.vehicleDao().getSelectedProfileOnce()?.id
+            val rKey = resolvedKey(targetId)
+            val aKey = ackKey(targetId)
+            prefs?.edit()
+                ?.putStringSet(rKey, getStoredIds(rKey) + findingId)
+                ?.putStringSet(aKey, getStoredIds(aKey) - findingId)
+                ?.apply()
+
+            // Keep open alerts / abnormality records in sync when resolved from Health Report
+            val now = System.currentTimeMillis()
+            if (findingId == "abnormality_coolant_over_temp" || findingId == "coolant_over_temp") {
+                database.vehicleAlertDao().resolveByType(targetId, "COOLANT_OVER_TEMPERATURE", now)
+                database.vehicleAbnormalityDao().resolveOpen(targetId, "COOLANT_OVER_TEMPERATURE", now)
+            } else if (findingId == "voltage_charging_low") {
+                database.vehicleAlertDao().resolveByType(targetId, "LOW_VOLTAGE", now)
+                database.vehicleAbnormalityDao().resolveOpen(targetId, "LOW_VOLTAGE", now)
+            }
+
+            loadAssessment(targetId, isRefresh = true)
+        }
+    }
 
     fun loadAssessment(vehicleId: String?, isRefresh: Boolean = false) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -55,17 +107,22 @@ class HealthReportViewModel(
                     samples = samples,
                     scans = scans,
                     abnormalityEvents = abnormalities,
-                    totalSessionCount = sessions.size
+                    totalSessionCount = sessions.size,
+                    acknowledgedFindingIds = getStoredIds(ackKey(targetId)),
+                    resolvedFindingIds = getStoredIds(resolvedKey(targetId))
                 )
             }.onSuccess { assessment ->
                 _uiState.update {
-                    HealthReportUiState(
+                    it.copy(
                         isLoading = false,
                         isRefreshing = false,
                         assessment = assessment,
                         error = null,
                         lastUpdatedUtc = System.currentTimeMillis()
                     )
+                }
+                if (appContext != null && (_uiState.value.carPhoto == null && _uiState.value.enginePhoto == null)) {
+                    refreshVehiclePhotos(forceRefresh = false)
                 }
             }.onFailure { e ->
                 _uiState.update {
@@ -75,6 +132,33 @@ class HealthReportViewModel(
                         error = e.message ?: "Failed to load vehicle health assessment."
                     )
                 }
+            }
+        }
+    }
+
+    fun refreshVehiclePhotos(forceRefresh: Boolean = true) {
+        val ctx = appContext ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(isLoadingPhotos = true) }
+            val profile = runCatching { database.vehicleDao().getSelectedProfileOnce() }.getOrNull()
+            val photos = runCatching {
+                imageRepository.fetchVehiclePhotos(
+                    context = ctx,
+                    year = profile?.year,
+                    make = profile?.make,
+                    model = profile?.model,
+                    engineSize = profile?.engineSize,
+                    forceRefresh = forceRefresh
+                )
+            }.getOrNull()
+            _uiState.update {
+                it.copy(
+                    carPhoto = photos?.carBitmap ?: it.carPhoto,
+                    enginePhoto = photos?.engineBitmap ?: it.enginePhoto,
+                    carPhotoSource = photos?.carSourceLabel ?: it.carPhotoSource,
+                    enginePhotoSource = photos?.engineSourceLabel ?: it.enginePhotoSource,
+                    isLoadingPhotos = false
+                )
             }
         }
     }

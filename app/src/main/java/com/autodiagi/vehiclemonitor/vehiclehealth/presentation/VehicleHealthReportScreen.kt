@@ -1,9 +1,12 @@
 package com.autodiagi.vehiclemonitor.vehiclehealth.presentation
 
 import android.content.Intent
+import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -19,10 +23,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.navigation.NavController
 import com.autodiagi.vehiclemonitor.data.AppDatabase
 import com.autodiagi.vehiclemonitor.service.ObdForegroundService
@@ -42,12 +50,18 @@ fun VehicleHealthReportScreen(
 ) {
     val context = LocalContext.current
     val database = remember(context) { AppDatabase.getDatabase(context) }
-    val viewModel = remember(context) { HealthReportViewModel(database) }
+    val findingPrefs = remember(context) {
+        context.getSharedPreferences("health_finding_states", android.content.Context.MODE_PRIVATE)
+    }
+    val viewModel = remember(context) {
+        HealthReportViewModel(database, prefs = findingPrefs, appContext = context.applicationContext)
+    }
     val uiState by viewModel.uiState.collectAsState()
     val rawState by ObdForegroundService.state.collectAsState()
     val scope = rememberCoroutineScope()
     var exportStatus by remember { mutableStateOf<String?>(null) }
     var confirmClearCodes by remember { mutableStateOf(false) }
+    var previewPhoto by remember { mutableStateOf<Triple<String, Bitmap, String?>?>(null) }
 
     val oemRepository = remember { OemReferenceRepository() }
     val profile by database.vehicleDao().getVehicleProfile().collectAsState(null)
@@ -134,11 +148,72 @@ fun VehicleHealthReportScreen(
                     }
                 }
 
-                // 1. REPORT HEADER & SCOPE
+                // 1. REPORT HEADER, VEHICLE MODEL & PHOTOS
                 item {
+                    val vehicleTitle = listOfNotNull(
+                        profile?.year?.takeIf { it > 0 }?.toString(),
+                        profile?.make?.ifBlank { null },
+                        profile?.model?.ifBlank { null },
+                        profile?.engineSize?.ifBlank { null },
+                        profile?.fuelType?.ifBlank { null }
+                    ).joinToString(" • ").ifBlank { "Selected Vehicle" }
+
                     Card(colors = CardDefaults.cardColors(containerColor = palette.panel), shape = RoundedCornerShape(16.dp)) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("AutoDiag — Health Assessment Report", color = palette.accent, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    vehicleTitle,
+                                    color = palette.text,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { viewModel.refreshVehiclePhotos(forceRefresh = true) },
+                                    enabled = !uiState.isLoadingPhotos,
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = "Refresh vehicle photos", tint = palette.accent, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            if (uiState.carPhoto != null || uiState.enginePhoto != null || uiState.isLoadingPhotos) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    if (uiState.carPhoto != null || uiState.isLoadingPhotos) {
+                                        VehiclePhotoSlot(
+                                            contentDesc = vehicleTitle,
+                                            bitmap = uiState.carPhoto,
+                                            isLoading = uiState.isLoadingPhotos,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                uiState.carPhoto?.let { bmp ->
+                                                    previewPhoto = Triple(vehicleTitle, bmp, uiState.carPhotoSource)
+                                                }
+                                            }
+                                        )
+                                    }
+                                    if (uiState.enginePhoto != null) {
+                                        VehiclePhotoSlot(
+                                            contentDesc = "$vehicleTitle engine",
+                                            bitmap = uiState.enginePhoto,
+                                            isLoading = false,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                uiState.enginePhoto?.let { bmp ->
+                                                    previewPhoto = Triple("$vehicleTitle — Engine", bmp, uiState.enginePhotoSource)
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                             Text("Report ID: ${assessment.reportId.take(8)}", color = palette.muted, fontSize = 12.sp)
                             Text(assessment.sessionScopeText, color = palette.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             TextButton(onClick = { navController.navigate("trips") }) {
@@ -258,24 +333,71 @@ fun VehicleHealthReportScreen(
                 if (assessment.findings.isEmpty()) {
                     item {
                         Card(colors = CardDefaults.cardColors(containerColor = palette.panel), shape = RoundedCornerShape(12.dp)) {
-                            Text("[OK] No immediate alarms detected in the recorded evidence.", modifier = Modifier.padding(14.dp), color = palette.positive, fontSize = 13.sp)
+                            Text("[OK] No active alarms, warnings, or attention items.", modifier = Modifier.padding(14.dp), color = palette.positive, fontSize = 13.sp)
                         }
                     }
                 } else {
-                    items(assessment.findings) { finding ->
-                        val cardColor = when (finding.severity) {
-                            HealthSeverity.CRITICAL -> palette.critical
-                            HealthSeverity.WARNING -> palette.warning
-                            HealthSeverity.ATTENTION -> palette.warning
-                            else -> palette.muted
+                    items(assessment.findings, key = { it.id }) { finding ->
+                        val cardColor = if (finding.isAcknowledged) {
+                            palette.muted
+                        } else {
+                            when (finding.severity) {
+                                HealthSeverity.CRITICAL -> palette.critical
+                                HealthSeverity.WARNING -> palette.warning
+                                HealthSeverity.ATTENTION -> palette.warning
+                                else -> palette.muted
+                            }
                         }
                         Card(colors = CardDefaults.cardColors(containerColor = palette.panel), shape = RoundedCornerShape(14.dp)) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("[${finding.severity.name}] ${finding.title}", color = cardColor, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "[${finding.severity.name}] ${finding.title}",
+                                        color = cardColor,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (finding.isAcknowledged) {
+                                        Text(
+                                            "Acknowledged",
+                                            color = palette.accent,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(start = 8.dp)
+                                        )
+                                    }
+                                }
                                 Text("System: ${finding.systemAffected} | Measured: ${finding.measuredValueText}", color = palette.text, fontSize = 13.sp)
                                 Text("OEM Spec: ${finding.oemReferenceText}", color = palette.muted, fontSize = 12.sp)
                                 Text("Explanation: ${finding.explanation}", color = palette.muted, fontSize = 12.sp)
                                 Text("Action: ${finding.recommendedAction}", color = palette.accent, fontSize = 12.sp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (!finding.isAcknowledged) {
+                                        OutlinedButton(
+                                            onClick = { viewModel.acknowledgeFinding(vehicleId, finding.id) },
+                                            modifier = Modifier.weight(1f),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                        ) {
+                                            Text("Acknowledge", fontSize = 12.sp, maxLines = 1)
+                                        }
+                                    }
+                                    Button(
+                                        onClick = { viewModel.resolveFinding(vehicleId, finding.id) },
+                                        modifier = Modifier.weight(1f),
+                                        colors = ButtonDefaults.buttonColors(containerColor = palette.positive),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Text("Resolve", fontSize = 12.sp, maxLines = 1)
+                                    }
+                                }
                             }
                         }
                     }
@@ -354,5 +476,63 @@ fun VehicleHealthReportScreen(
                 TextButton(onClick = { confirmClearCodes = false }) { Text("Cancel") }
             }
         )
+    }
+
+    previewPhoto?.let { (title, bitmap, source) ->
+        Dialog(onDismissRequest = { previewPhoto = null }) {
+            Card(colors = CardDefaults.cardColors(containerColor = palette.panel), shape = RoundedCornerShape(16.dp)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(title, color = palette.text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = title,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                    )
+                    source?.let {
+                        Text("Source: $it", color = palette.muted, fontSize = 11.sp)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { previewPhoto = null }) {
+                            Text("Close", color = palette.accent)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VehiclePhotoSlot(
+    contentDesc: String,
+    bitmap: Bitmap?,
+    isLoading: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .height(110.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(palette.background)
+            .clickable(enabled = bitmap != null, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = contentDesc,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else if (isLoading) {
+            CircularProgressIndicator(modifier = Modifier.size(24.dp), color = palette.accent, strokeWidth = 2.dp)
+        } else {
+            Icon(Icons.Default.DirectionsCar, contentDescription = null, tint = palette.muted, modifier = Modifier.size(26.dp))
+        }
     }
 }

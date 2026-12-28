@@ -20,7 +20,9 @@ class VehicleHealthEngine(
         samples: List<TelemetrySampleEntity>,
         scans: List<DiagnosticScanEntity>,
         abnormalityEvents: List<VehicleAbnormalityEventEntity> = emptyList(),
-        totalSessionCount: Int = 1
+        totalSessionCount: Int = 1,
+        acknowledgedFindingIds: Set<String> = emptySet(),
+        resolvedFindingIds: Set<String> = emptySet()
     ): HealthAssessment {
         val findings = mutableListOf<DiagnosticFinding>()
         val normalObs = mutableListOf<String>()
@@ -84,7 +86,7 @@ class VehicleHealthEngine(
         if (warmIdleMedian != null && warmIdleMedian > 850) {
             findings.add(
                 DiagnosticFinding(
-                    id = UUID.randomUUID().toString(),
+                    id = "warm_idle_elevated",
                     title = "Elevated Engine Warm Idle Speed",
                     systemAffected = "Engine & Idle Control",
                     severity = HealthSeverity.WARNING,
@@ -116,7 +118,7 @@ class VehicleHealthEngine(
             val latest = coolantAbnormalities.maxByOrNull { it.startTimeUtc }
             findings.add(
                 DiagnosticFinding(
-                    id = UUID.randomUUID().toString(),
+                    id = "abnormality_coolant_over_temp",
                     title = "Historical Coolant Over-Temperature Recorded",
                     systemAffected = "Engine & Cooling",
                     severity = HealthSeverity.CRITICAL,
@@ -158,7 +160,7 @@ class VehicleHealthEngine(
             if (engineRunning && voltStat.mean < minVolt) {
                 findings.add(
                     DiagnosticFinding(
-                        id = UUID.randomUUID().toString(),
+                        id = "voltage_charging_low",
                         title = "Low Charging System Voltage",
                         systemAffected = "Electrical & Battery",
                         severity = HealthSeverity.WARNING,
@@ -192,7 +194,7 @@ class VehicleHealthEngine(
             if (coolantStat.maximum > maxCoolantLimit) {
                 findings.add(
                     DiagnosticFinding(
-                        id = UUID.randomUUID().toString(),
+                        id = "coolant_over_temp",
                         title = "Engine Coolant Over-Temperature",
                         systemAffected = "Engine & Cooling",
                         severity = HealthSeverity.CRITICAL,
@@ -219,7 +221,7 @@ class VehicleHealthEngine(
         for (dtc in uniqueDtcs) {
             findings.add(
                 DiagnosticFinding(
-                    id = UUID.randomUUID().toString(),
+                    id = "dtc_${dtc.code}",
                     title = "${dtc.code}: ${dtc.description}",
                     systemAffected = dtc.system,
                     severity = dtc.severity,
@@ -276,10 +278,20 @@ class VehicleHealthEngine(
             )
         )
 
-        // 9. Overall Assessment & Classification
-        val criticals = findings.count { it.severity == HealthSeverity.CRITICAL }
-        val warnings = findings.count { it.severity == HealthSeverity.WARNING }
-        val attentions = findings.count { it.severity == HealthSeverity.ATTENTION }
+        // 9. Overall Assessment & Classification (subtracting acknowledged and resolved findings)
+        val visibleFindings = findings
+            .filterNot { it.id in resolvedFindingIds }
+            .map { finding ->
+                finding.copy(
+                    isAcknowledged = finding.id in acknowledgedFindingIds,
+                    isResolved = false
+                )
+            }
+        val activeFindings = visibleFindings.filterNot { it.isAcknowledged }
+
+        val criticals = activeFindings.count { it.severity == HealthSeverity.CRITICAL }
+        val warnings = activeFindings.count { it.severity == HealthSeverity.WARNING }
+        val attentions = activeFindings.count { it.severity == HealthSeverity.ATTENTION }
         val normals = normalObs.size
 
         val overallStatus = when {
@@ -295,9 +307,11 @@ class VehicleHealthEngine(
             else -> EvidenceConfidence.LOW
         }
 
-        val confirmed = findings.filter { it.severity == HealthSeverity.CRITICAL || it.severity == HealthSeverity.WARNING }.map { it.title }
-        val suspected = findings.filter { it.severity == HealthSeverity.ATTENTION }.map { it.title }
-        val topNextSteps = if (recommendations.isNotEmpty()) {
+        val confirmed = activeFindings.filter { it.severity == HealthSeverity.CRITICAL || it.severity == HealthSeverity.WARNING }.map { it.title }
+        val suspected = activeFindings.filter { it.severity == HealthSeverity.ATTENTION }.map { it.title }
+        val topNextSteps = if (activeFindings.isEmpty()) {
+            listOf("All active findings acknowledged or resolved. Continue routine monitoring.")
+        } else if (recommendations.isNotEmpty()) {
             recommendations.take(3).map { "${it.title}: ${it.recommendedNextStep}" }
         } else {
             listOf("No urgent actions required. Perform standard routine maintenance.")
@@ -316,7 +330,7 @@ class VehicleHealthEngine(
             warningCount = warnings,
             attentionCount = attentions,
             normalCount = normals,
-            findings = findings,
+            findings = visibleFindings,
             normalObservations = normalObs,
             detailedSystems = systemDetails,
             recommendedActions = recommendations,
