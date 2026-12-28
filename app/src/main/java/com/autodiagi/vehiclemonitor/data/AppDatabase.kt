@@ -6,6 +6,8 @@ import androidx.room.migration.Migration
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.autodiagi.vehiclemonitor.vehiclehealth.data.HealthReportDao
+import com.autodiagi.vehiclemonitor.vehiclehealth.data.HealthReportEntity
 
 @Database(
     entities = [
@@ -22,9 +24,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MaintenanceScheduleEntity::class,
         VehicleAlertEntity::class,
         VehicleServiceEventEntity::class,
-        VehicleAbnormalityEventEntity::class
+        VehicleAbnormalityEventEntity::class,
+        HealthReportEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -38,6 +41,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun maintenanceDao(): MaintenanceDao
     abstract fun vehicleAlertDao(): VehicleAlertDao
     abstract fun vehicleAbnormalityDao(): VehicleAbnormalityDao
+    abstract fun healthReportDao(): HealthReportDao
 
     companion object {
         private val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -48,134 +52,68 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE vehicle_profile ADD COLUMN transmission TEXT")
                 db.execSQL("ALTER TABLE vehicle_profile ADD COLUMN isSelected INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("UPDATE vehicle_profile SET isSelected = 1 WHERE rowid = (SELECT rowid FROM vehicle_profile LIMIT 1)")
-                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_vehicle_profile_vin ON vehicle_profile(vin)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_trips_startTime ON trips(startTime)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_sensor_samples_tripId ON sensor_samples(tripId)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_sensor_samples_timestamp ON sensor_samples(timestamp)")
-                db.execSQL(
-                    """CREATE TABLE IF NOT EXISTS recording_sessions (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                        vehicleId TEXT,
-                        startTimeUtc INTEGER NOT NULL,
-                        endTimeUtc INTEGER,
-                        durationMillis INTEGER NOT NULL,
-                        status TEXT NOT NULL,
-                        distanceKm REAL,
-                        fuelConsumedLiters REAL,
-                        distanceCoverageSeconds REAL NOT NULL,
-                        fuelCoverageSeconds REAL NOT NULL
-                    )""".trimIndent()
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_recording_sessions_vehicleId ON recording_sessions(vehicleId)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_recording_sessions_startTimeUtc ON recording_sessions(startTimeUtc)")
-                db.execSQL(
-                    """CREATE TABLE IF NOT EXISTS telemetry_samples (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                        sessionId INTEGER,
-                        vehicleId TEXT,
-                        timestampUtc INTEGER NOT NULL,
-                        elapsedRealtimeMillis INTEGER NOT NULL,
-                        pid TEXT NOT NULL,
-                        name TEXT NOT NULL,
-                        value REAL NOT NULL,
-                        unit TEXT NOT NULL,
-                        rawResponse TEXT NOT NULL,
-                        quality TEXT NOT NULL,
-                        source TEXT NOT NULL,
-                        ecuId TEXT
-                    )""".trimIndent()
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_telemetry_samples_sessionId ON telemetry_samples(sessionId)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_telemetry_samples_vehicleId ON telemetry_samples(vehicleId)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_telemetry_samples_timestampUtc ON telemetry_samples(timestampUtc)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_telemetry_samples_sessionId_pid_timestampUtc ON telemetry_samples(sessionId, pid, timestampUtc)")
-                db.execSQL(
-                    """CREATE TABLE IF NOT EXISTS diagnostic_scans (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                        vehicleId TEXT,
-                        scannedAtUtc INTEGER NOT NULL,
-                        mode TEXT NOT NULL,
-                        successful INTEGER NOT NULL,
-                        resultSummary TEXT NOT NULL,
-                        rawResponse TEXT NOT NULL
-                    )""".trimIndent()
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_diagnostic_scans_vehicleId ON diagnostic_scans(vehicleId)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_diagnostic_scans_scannedAtUtc ON diagnostic_scans(scannedAtUtc)")
-                db.execSQL(
-                    """CREATE TABLE IF NOT EXISTS maintenance_schedules (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                        vehicleId TEXT NOT NULL,
-                        component TEXT NOT NULL,
-                        lastServiceDateUtc INTEGER,
-                        lastServiceOdometerKm REAL,
-                        lastServiceEngineHours REAL,
-                        intervalDays INTEGER,
-                        intervalDistanceKm REAL,
-                        intervalEngineHours REAL,
-                        reminderEnabled INTEGER NOT NULL,
-                        cost REAL,
-                        currencyCode TEXT,
-                        partBrand TEXT,
-                        notes TEXT
-                    )""".trimIndent()
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_maintenance_schedules_vehicleId ON maintenance_schedules(vehicleId)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_maintenance_schedules_component ON maintenance_schedules(component)")
-                db.execSQL(
-                    """CREATE TABLE IF NOT EXISTS vehicle_alerts (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                        vehicleId TEXT,
-                        createdAtUtc INTEGER NOT NULL,
-                        type TEXT NOT NULL,
-                        severity TEXT NOT NULL,
-                        title TEXT NOT NULL,
-                        detail TEXT NOT NULL,
-                        sourcePid TEXT,
-                        sourceValue REAL,
-                        acknowledgedAtUtc INTEGER,
-                        resolvedAtUtc INTEGER
-                    )""".trimIndent()
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_alerts_vehicleId ON vehicle_alerts(vehicleId)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_alerts_createdAtUtc ON vehicle_alerts(createdAtUtc)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_alerts_resolvedAtUtc ON vehicle_alerts(resolvedAtUtc)")
             }
         }
 
         private val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
-                    """CREATE TABLE IF NOT EXISTS maintenance_events (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                        vehicleId TEXT NOT NULL,
-                        dateUtc INTEGER NOT NULL,
-                        odometerKm REAL,
-                        engineHours REAL,
-                        component TEXT NOT NULL,
-                        description TEXT NOT NULL,
-                        cost REAL,
-                        currencyCode TEXT,
-                        partBrand TEXT,
-                        notes TEXT
-                    )""".trimIndent()
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_maintenance_events_vehicleId ON maintenance_events(vehicleId)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_maintenance_events_dateUtc ON maintenance_events(dateUtc)")
+                db.execSQL("""CREATE TABLE IF NOT EXISTS recording_sessions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, vehicleId TEXT,
+                    startTimeUtc INTEGER NOT NULL, endTimeUtc INTEGER, durationMillis INTEGER NOT NULL,
+                    status TEXT NOT NULL, distanceKm REAL, fuelConsumedLiters REAL)""")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_recording_sessions_vehicleId ON recording_sessions(vehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_recording_sessions_startTimeUtc ON recording_sessions(startTimeUtc)")
+
+                db.execSQL("""CREATE TABLE IF NOT EXISTS telemetry_samples (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, sessionId INTEGER, vehicleId TEXT,
+                    timestampUtc INTEGER NOT NULL, elapsedRealtimeMillis INTEGER NOT NULL, pid TEXT NOT NULL,
+                    name TEXT NOT NULL, value REAL NOT NULL, unit TEXT NOT NULL, rawResponse TEXT NOT NULL,
+                    quality TEXT NOT NULL, source TEXT NOT NULL, ecuId TEXT)""")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_telemetry_samples_sessionId ON telemetry_samples(sessionId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_telemetry_samples_vehicleId ON telemetry_samples(vehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_telemetry_samples_timestampUtc ON telemetry_samples(timestampUtc)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_telemetry_samples_sessionId_pid_timestampUtc ON telemetry_samples(sessionId, pid, timestampUtc)")
+
+                db.execSQL("""CREATE TABLE IF NOT EXISTS diagnostic_scans (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, vehicleId TEXT, scannedAtUtc INTEGER NOT NULL,
+                    mode TEXT NOT NULL, successful INTEGER NOT NULL, resultSummary TEXT NOT NULL, rawResponse TEXT NOT NULL)""")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_diagnostic_scans_vehicleId ON diagnostic_scans(vehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_diagnostic_scans_scannedAtUtc ON diagnostic_scans(scannedAtUtc)")
+
+                db.execSQL("""CREATE TABLE IF NOT EXISTS maintenance_schedules (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, vehicleId TEXT NOT NULL, component TEXT NOT NULL,
+                    lastServiceDateUtc INTEGER, lastServiceOdometerKm REAL, lastServiceEngineHours REAL,
+                    intervalDays INTEGER, intervalKm REAL, intervalEngineHours REAL, notes TEXT)""")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_maintenance_schedules_vehicleId ON maintenance_schedules(vehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_maintenance_schedules_component ON maintenance_schedules(component)")
             }
         }
 
         private val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
-                    """CREATE TABLE IF NOT EXISTS vehicle_abnormality_events (
+                db.execSQL("""CREATE TABLE IF NOT EXISTS vehicle_alerts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, vehicleId TEXT, sessionId INTEGER,
+                    timestampUtc INTEGER NOT NULL, elapsedRealtimeMillis INTEGER NOT NULL, type TEXT NOT NULL,
+                    severity TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL, sourcePid TEXT,
+                    sourceValue REAL, acknowledgedAtUtc INTEGER, resolvedAtUtc INTEGER)""")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_alerts_vehicleId ON vehicle_alerts(vehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_alerts_sessionId ON vehicle_alerts(sessionId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_alerts_timestampUtc ON vehicle_alerts(timestampUtc)")
+
+                db.execSQL("""CREATE TABLE IF NOT EXISTS vehicle_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, vehicleId TEXT NOT NULL, dateUtc INTEGER NOT NULL,
+                    odometerKm REAL, engineHours REAL, component TEXT NOT NULL, description TEXT NOT NULL,
+                    cost REAL, currencyCode TEXT, partBrand TEXT, notes TEXT)""")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_events_vehicleId ON vehicle_events(vehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_events_dateUtc ON vehicle_events(dateUtc)")
+
+                db.execSQL("""CREATE TABLE IF NOT EXISTS vehicle_abnormality_events (
                             id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
                             vehicleId TEXT,
                             sessionId INTEGER,
                             type TEXT NOT NULL,
                             parameterPid TEXT NOT NULL,
                             startTimeUtc INTEGER NOT NULL,
-                            lastSeenUtc INTEGER NOT NULL,
                             endTimeUtc INTEGER,
                             observedMinimum REAL NOT NULL,
                             observedMaximum REAL NOT NULL,
@@ -215,6 +153,25 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE IF NOT EXISTS health_reports (
+                    id TEXT NOT NULL PRIMARY KEY,
+                    vehicleId TEXT,
+                    timestampUtc INTEGER NOT NULL,
+                    overallStatus TEXT NOT NULL,
+                    overallConfidence TEXT NOT NULL,
+                    criticalCount INTEGER NOT NULL,
+                    warningCount INTEGER NOT NULL,
+                    attentionCount INTEGER NOT NULL,
+                    normalCount INTEGER NOT NULL,
+                    reportJsonPayload TEXT NOT NULL
+                )""")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_health_reports_vehicleId ON health_reports(vehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_health_reports_timestampUtc ON health_reports(timestampUtc)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -225,7 +182,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "autodiag_database"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .addCallback(object : RoomDatabase.Callback() {
                         override fun onOpen(db: SupportSQLiteDatabase) {
                             db.execSQL("UPDATE recording_sessions SET status='interrupted', endTimeUtc=startTimeUtc+durationMillis WHERE status='recording'")

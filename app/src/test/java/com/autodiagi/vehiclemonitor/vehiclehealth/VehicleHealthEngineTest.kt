@@ -64,7 +64,7 @@ class VehicleHealthEngineTest {
             scannedAtUtc = System.currentTimeMillis(),
             mode = "STORED",
             successful = true,
-            resultSummary = "P0300 - Random Misfire",
+            resultSummary = "P0100 - MAF Sensor",
             rawResponse = ""
         )
         val assessment = engine.assessHealth(profile, null, emptyList(), listOf(scan))

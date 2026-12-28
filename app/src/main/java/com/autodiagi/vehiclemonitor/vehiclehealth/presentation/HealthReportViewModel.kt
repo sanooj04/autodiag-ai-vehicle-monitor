@@ -13,7 +13,10 @@ import kotlinx.coroutines.launch
 
 data class HealthReportUiState(
     val isLoading: Boolean = true,
-    val assessment: HealthAssessment? = null
+    val isRefreshing: Boolean = false,
+    val assessment: HealthAssessment? = null,
+    val error: String? = null,
+    val lastUpdatedUtc: Long? = null
 )
 
 class HealthReportViewModel(
@@ -24,25 +27,44 @@ class HealthReportViewModel(
     private val _uiState = MutableStateFlow(HealthReportUiState())
     val uiState: StateFlow<HealthReportUiState> = _uiState.asStateFlow()
 
-    fun loadAssessment(vehicleId: String?) {
+    fun loadAssessment(vehicleId: String?, isRefresh: Boolean = false) {
         viewModelScope.launch {
-            _uiState.value = HealthReportUiState(isLoading = true)
-            val profile = database.vehicleDao().getSelectedProfileOnce()
-            val sessions = database.recordingSessionDao().savedFor(vehicleId).first()
-            val session = sessions.firstOrNull()
-            val samples = session?.let { database.telemetryDao().getSamplesForSessionOnce(it.id) } ?: emptyList()
-            val scans = database.diagnosticScanDao().getAllScans().first().filter { it.vehicleId == vehicleId }
-            val abnormalities = vehicleId?.let { database.vehicleAbnormalityDao().getForVehicle(it).first() } ?: emptyList()
-
-            val assessment = engine.assessHealth(
-                profile = profile,
-                session = session,
-                samples = samples,
-                scans = scans,
-                abnormalityEvents = abnormalities,
-                totalSessionCount = sessions.size
+            _uiState.value = _uiState.value.copy(
+                isLoading = !isRefresh && _uiState.value.assessment == null,
+                isRefreshing = isRefresh,
+                error = null
             )
-            _uiState.value = HealthReportUiState(isLoading = false, assessment = assessment)
+            try {
+                val profile = database.vehicleDao().getSelectedProfileOnce()
+                val targetId = vehicleId ?: profile?.id
+                val sessions = database.recordingSessionDao().savedFor(targetId).first()
+                val session = sessions.firstOrNull()
+                val samples = session?.let { database.telemetryDao().getSamplesForSessionOnce(it.id) } ?: emptyList()
+                val scans = database.diagnosticScanDao().getAllScans().first().filter { it.vehicleId == targetId }
+                val abnormalities = targetId?.let { database.vehicleAbnormalityDao().getForVehicle(it).first() } ?: emptyList()
+
+                val assessment = engine.assessHealth(
+                    profile = profile,
+                    session = session,
+                    samples = samples,
+                    scans = scans,
+                    abnormalityEvents = abnormalities,
+                    totalSessionCount = sessions.size
+                )
+                _uiState.value = HealthReportUiState(
+                    isLoading = false,
+                    isRefreshing = false,
+                    assessment = assessment,
+                    error = null,
+                    lastUpdatedUtc = System.currentTimeMillis()
+                )
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    isRefreshing = false,
+                    error = e.message ?: "Failed to load vehicle health assessment."
+                )
+            }
         }
     }
 }

@@ -14,6 +14,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -64,7 +65,7 @@ fun VehicleHealthReportScreen(
                             HealthReportPdfExporter.exportPdf(currentAssessment, profile, out)
                         }
                     }
-                    exportStatus = "PDF Report Saved"
+                    exportStatus = "PDF Report Saved Successfully"
                 } catch (e: Exception) {
                     exportStatus = "Export failed: ${e.message}"
                 }
@@ -82,6 +83,9 @@ fun VehicleHealthReportScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { viewModel.loadAssessment(vehicleId, isRefresh = true) }) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = palette.accent)
+                    }
                     IconButton(onClick = { pdfLauncher.launch("AutoDiag-Health-Report.pdf") }) {
                         Icon(Icons.Default.PictureAsPdf, contentDescription = "Export PDF", tint = palette.accent)
                     }
@@ -92,11 +96,23 @@ fun VehicleHealthReportScreen(
         containerColor = palette.background
     ) { padding ->
         val assessment = uiState.assessment
-        if (uiState.isLoading || assessment == null) {
+        val error = uiState.error
+
+        if (uiState.isLoading) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = palette.accent)
             }
-        } else {
+        } else if (error != null) {
+            Box(Modifier.fillMaxSize().padding(padding).padding(16.dp), contentAlignment = Alignment.Center) {
+                Card(colors = CardDefaults.cardColors(containerColor = palette.panel)) {
+                    Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Assessment Error", color = palette.critical, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text(error, color = palette.text, fontSize = 13.sp)
+                        Button(onClick = { viewModel.loadAssessment(vehicleId) }) { Text("Retry") }
+                    }
+                }
+            }
+        } else if (assessment != null) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -123,7 +139,7 @@ fun VehicleHealthReportScreen(
                     }
                 }
 
-                // 2. OBD SCAN & DTC ACTIONS (QUICK SCAN, DEEP SCAN, CLEAR DTCS)
+                // 2. OBD SCAN & DTC CONTROLS
                 item {
                     Card(colors = CardDefaults.cardColors(containerColor = palette.panel), shape = RoundedCornerShape(16.dp)) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -209,7 +225,7 @@ fun VehicleHealthReportScreen(
                 if (assessment.findings.isEmpty()) {
                     item {
                         Card(colors = CardDefaults.cardColors(containerColor = palette.panel), shape = RoundedCornerShape(12.dp)) {
-                            Text("No immediate alarms detected in the recorded evidence.", modifier = Modifier.padding(14.dp), color = palette.positive, fontSize = 13.sp)
+                            Text("[OK] No immediate alarms detected in the recorded evidence.", modifier = Modifier.padding(14.dp), color = palette.positive, fontSize = 13.sp)
                         }
                     }
                 } else {
@@ -241,7 +257,7 @@ fun VehicleHealthReportScreen(
                                 Text("No verified normal baselines recorded in this session.", color = palette.muted, fontSize = 12.sp)
                             } else {
                                 assessment.normalObservations.forEach { obs ->
-                                    Text("✓ $obs", color = palette.positive, fontSize = 13.sp)
+                                    Text("[OK] $obs", color = palette.positive, fontSize = 13.sp)
                                 }
                             }
                         }
@@ -268,7 +284,7 @@ fun VehicleHealthReportScreen(
                                 Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text("Status: ${detail.severity.name}", color = palette.positive, fontSize = 12.sp)
                                     Text(detail.explanation, color = palette.muted, fontSize = 12.sp)
-                                    detail.measurements.forEach { m -> Text("• $m", color = palette.text, fontSize = 12.sp) }
+                                    detail.measurements.forEach { m -> Text("* $m", color = palette.text, fontSize = 12.sp) }
                                 }
                             }
                         }
