@@ -30,6 +30,8 @@ class VehicleHealthEngine(
         val make = profile?.make
         val model = profile?.model
         val year = profile?.year
+        val engineSize = profile?.engineSize
+        val fuelType = profile?.fuelType
 
         // 1. Session & History Scope Text
         val sessionScope = if (session != null) {
@@ -57,26 +59,89 @@ class VehicleHealthEngine(
             }
         }.filterValues { it != null }.mapValues { it.value!! }
 
-        // 3. Warm Idle Calculation (Speed == 0 and RPM in 500..1100 band)
+        // 3. Warm Idle Calculation & OEM Specification Comparison
         val speedMap = samples.filter { it.pid == "010D" }.associateBy { it.elapsedRealtimeMillis }
         val idleRpmSamples = samples.filter { sample ->
             sample.pid == "010C" && sample.value in 500.0..1100.0 &&
                 (speedMap[sample.elapsedRealtimeMillis]?.value ?: 0.0) == 0.0
         }.map { it.value.toFloat() }
 
-        val warmIdleText = if (idleRpmSamples.isNotEmpty()) {
+        val idleSpec = oemRepository.getSpecification("010C", make, model, year, engineSize, fuelType)
+        val idleMin = idleSpec.minValue ?: 650f
+        val idleMax = idleSpec.maxValue ?: 750f
+
+        val warmIdleMedian = if (idleRpmSamples.isNotEmpty()) {
             val sorted = idleRpmSamples.sorted()
-            val median = sorted[sorted.size / 2].toInt()
-            "Warm Idle Median: $median RPM (Speed 0 km/h, 500–1100 RPM band, ${idleRpmSamples.size} valid idle points)"
+            sorted[sorted.size / 2].toInt()
+        } else null
+
+        val warmIdleText = if (warmIdleMedian != null) {
+            "Warm Idle Median: $warmIdleMedian RPM (Speed 0 km/h, 500–1100 RPM band, ${idleRpmSamples.size} valid idle points) | OEM Spec: ${idleMin.toInt()}–${idleMax.toInt()} RPM"
         } else {
             "Warm Idle: No stationary 0 km/h idle samples recorded in this session"
         }
 
-        // 4. Abnormality History
+        if (warmIdleMedian != null && warmIdleMedian > 850) {
+            findings.add(
+                DiagnosticFinding(
+                    id = UUID.randomUUID().toString(),
+                    title = "Elevated Engine Warm Idle Speed",
+                    systemAffected = "Engine & Idle Control",
+                    severity = HealthSeverity.WARNING,
+                    confidence = EvidenceConfidence.HIGH,
+                    measuredValueText = "$warmIdleMedian RPM",
+                    oemReferenceText = "${idleMin.toInt()}–${idleMax.toInt()} RPM (OEM Spec)",
+                    explanation = "Measured warm idle speed is $warmIdleMedian RPM, significantly exceeding OEM specification range of ${idleMin.toInt()}–${idleMax.toInt()} RPM.",
+                    impactText = "Increases idle fuel consumption and may indicate an intake vacuum leak, throttle body carbon buildup, or IACV malfunction.",
+                    recommendedAction = "Inspect intake manifold for vacuum leaks, clean throttle body, and check IACV operation."
+                )
+            )
+            recommendations.add(
+                DiagnosticRecommendation(
+                    priority = ActionPriority.INSPECTION_REQUIRED,
+                    title = "Inspect Intake System & Throttle Body",
+                    reason = "Warm idle RPM ($warmIdleMedian RPM) is higher than OEM specification (${idleMin.toInt()}–${idleMax.toInt()} RPM).",
+                    recommendedNextStep = "Perform smoke test for vacuum leaks and clean throttle plate."
+                )
+            )
+        } else if (warmIdleMedian != null) {
+            normalObs.add("Warm idle speed normal ($warmIdleMedian RPM vs OEM ${idleMin.toInt()}–${idleMax.toInt()} RPM)")
+        }
+
+        // 4. Abnormality Events Processing (Coolant Over-Temp, Voltage Drops)
+        val coolantAbnormalities = abnormalityEvents.filter { it.type.contains("COOLANT", ignoreCase = true) }
+        val voltageAbnormalities = abnormalityEvents.filter { it.type.contains("VOLTAGE", ignoreCase = true) }
+
+        if (coolantAbnormalities.isNotEmpty()) {
+            val latest = coolantAbnormalities.maxByOrNull { it.startTimeUtc }
+            findings.add(
+                DiagnosticFinding(
+                    id = UUID.randomUUID().toString(),
+                    title = "Historical Coolant Over-Temperature Recorded",
+                    systemAffected = "Engine & Cooling",
+                    severity = HealthSeverity.CRITICAL,
+                    confidence = EvidenceConfidence.HIGH,
+                    measuredValueText = "Peak %.1f °C".format(latest?.observedMaximum ?: 106.0),
+                    oemReferenceText = "<= 103.0 °C (OEM Spec)",
+                    explanation = "Coolant over-temperature event recorded ${coolantAbnormalities.size} time(s) across sessions.",
+                    impactText = "Risk of engine overheating and head gasket damage.",
+                    recommendedAction = "Check coolant level, thermostat, and cooling fan activation."
+                )
+            )
+            recommendations.add(
+                DiagnosticRecommendation(
+                    priority = ActionPriority.IMMEDIATE_SAFETY,
+                    title = "Cooling System Thermal Inspection",
+                    reason = "Coolant over-temperature event logged in vehicle history.",
+                    recommendedNextStep = "Inspect radiator, water pump, and cooling fan operation."
+                )
+            )
+        }
+
         val abnormalityText = if (abnormalityEvents.isNotEmpty()) {
             abnormalityEvents.take(5).joinToString("\n") { ev ->
                 val dt = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(ev.startTimeUtc))
-                "[${ev.type.uppercase()}] PID ${ev.parameterPid} at $dt"
+                "[${ev.type.uppercase()}] PID ${ev.parameterPid} at $dt (Max: ${ev.observedMaximum})"
             }
         } else {
             "No historical abnormality events recorded."
@@ -86,19 +151,20 @@ class VehicleHealthEngine(
         val voltStat = sensorStats["0142"]
         val rpmStat = sensorStats["010C"]
         val engineRunning = (rpmStat?.maximum ?: 0f) > 400f
+        val voltSpec = oemRepository.getSpecification("0142", make, model, year, engineSize, fuelType)
+        val minVolt = voltSpec.minValue ?: 13.5f
+
         if (voltStat != null) {
-            val spec = oemRepository.getSpecification("0142", make, model, year)
-            val minVal = spec?.minValue
-            if (engineRunning && minVal != null && voltStat.mean < minVal) {
+            if (engineRunning && voltStat.mean < minVolt) {
                 findings.add(
                     DiagnosticFinding(
                         id = UUID.randomUUID().toString(),
-                        title = "Low Charging Voltage",
+                        title = "Low Charging System Voltage",
                         systemAffected = "Electrical & Battery",
                         severity = HealthSeverity.WARNING,
                         confidence = EvidenceConfidence.HIGH,
                         measuredValueText = "Mean %.2f V (Min %.2f V)".format(voltStat.mean, voltStat.minimum),
-                        oemReferenceText = ">= %.1f V (OEM Spec)".format(minVal),
+                        oemReferenceText = ">= %.1f V (OEM Spec)".format(minVolt),
                         explanation = "Alternator output voltage is below the minimum specified threshold while engine is running.",
                         impactText = "Risk of battery discharge or electronic ECU instability.",
                         recommendedAction = "Test alternator charging output and check battery connections."
@@ -117,36 +183,29 @@ class VehicleHealthEngine(
             }
         }
 
-        // 6. Cooling System Evaluation
+        // 6. Coolant Temperature Evaluation
         val coolantStat = sensorStats["0105"]
-        if (coolantStat != null) {
-            val spec = oemRepository.getSpecification("0105", make, model, year)
-            val maxVal = spec?.maxValue
-            if (maxVal != null && coolantStat.maximum > maxVal) {
+        val coolantSpec = oemRepository.getSpecification("0105", make, model, year, engineSize, fuelType)
+        val maxCoolantLimit = coolantSpec.maxValue ?: 103.0f
+
+        if (coolantStat != null && coolantAbnormalities.isEmpty()) {
+            if (coolantStat.maximum > maxCoolantLimit) {
                 findings.add(
                     DiagnosticFinding(
                         id = UUID.randomUUID().toString(),
-                        title = "Coolant Over-Temperature",
+                        title = "Engine Coolant Over-Temperature",
                         systemAffected = "Engine & Cooling",
                         severity = HealthSeverity.CRITICAL,
                         confidence = EvidenceConfidence.HIGH,
                         measuredValueText = "Max %.1f °C".format(coolantStat.maximum),
-                        oemReferenceText = "<= %.1f °C (OEM Spec)".format(maxVal),
+                        oemReferenceText = "<= %.1f °C (OEM Spec)".format(maxCoolantLimit),
                         explanation = "Coolant temperature reached peak of %.1f °C, exceeding safe limits.".format(coolantStat.maximum),
                         impactText = "High risk of thermal engine damage or head gasket failure.",
                         recommendedAction = "Inspect coolant level, radiator fan, thermostat, and system pressure."
                     )
                 )
-                recommendations.add(
-                    DiagnosticRecommendation(
-                        priority = ActionPriority.IMMEDIATE_SAFETY,
-                        title = "Immediate Cooling Inspection",
-                        reason = "Engine coolant reached peak temperature of %.1f °C.".format(coolantStat.maximum),
-                        recommendedNextStep = "Check coolant level and verify cooling fan activation."
-                    )
-                )
             } else {
-                normalObs.add("Coolant temperature normal (peak %.1f °C)".format(coolantStat.maximum))
+                normalObs.add("Coolant temperature normal (peak %.1f °C vs OEM max %.1f °C)".format(coolantStat.maximum, maxCoolantLimit))
             }
         }
 
@@ -187,23 +246,23 @@ class VehicleHealthEngine(
         systemDetails.add(
             SystemHealthDetail(
                 systemName = "Engine & Cooling",
-                severity = if (coolantStat != null && coolantStat.maximum > 105f) HealthSeverity.CRITICAL else HealthSeverity.NORMAL,
+                severity = if (coolantAbnormalities.isNotEmpty() || (coolantStat != null && coolantStat.maximum > 103f)) HealthSeverity.CRITICAL else HealthSeverity.NORMAL,
                 measurements = listOf(
                     "Coolant Peak: ${coolantStat?.maximum?.toInt() ?: 0} °C",
-                    "RPM Range: ${rpmStat?.minimum?.toInt() ?: 0} – ${rpmStat?.maximum?.toInt() ?: 0} RPM"
+                    "Warm Idle: ${warmIdleMedian ?: "Unmeasured"} RPM (OEM Spec: ${idleMin.toInt()}–${idleMax.toInt()} RPM)"
                 ),
                 explanation = "Cooling system thermal limits and engine operating RPM bounds.",
-                recommendations = if (coolantStat != null && coolantStat.maximum > 105f) listOf("Check radiator and coolant level.") else emptyList()
+                recommendations = if (coolantAbnormalities.isNotEmpty() || (coolantStat != null && coolantStat.maximum > 103f)) listOf("Check radiator and coolant level.") else emptyList()
             )
         )
 
         systemDetails.add(
             SystemHealthDetail(
                 systemName = "Electrical & Battery",
-                severity = if (voltStat != null && engineRunning && voltStat.mean < 13.2f) HealthSeverity.WARNING else HealthSeverity.NORMAL,
-                measurements = listOf("Voltage Mean: ${"%.2f".format(voltStat?.mean ?: 0f)} V"),
+                severity = if (voltStat != null && engineRunning && voltStat.mean < minVolt) HealthSeverity.WARNING else HealthSeverity.NORMAL,
+                measurements = listOf("Voltage Mean: ${"%.2f".format(voltStat?.mean ?: 0f)} V (OEM Spec: >= ${minVolt} V)"),
                 explanation = "Alternator charging system voltage stability.",
-                recommendations = if (voltStat != null && engineRunning && voltStat.mean < 13.2f) listOf("Check alternator drive belt and connections.") else emptyList()
+                recommendations = if (voltStat != null && engineRunning && voltStat.mean < minVolt) listOf("Check alternator drive belt and connections.") else emptyList()
             )
         )
 

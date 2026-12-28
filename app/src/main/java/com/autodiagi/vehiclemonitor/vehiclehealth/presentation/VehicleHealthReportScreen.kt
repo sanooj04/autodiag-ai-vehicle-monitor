@@ -27,6 +27,7 @@ import androidx.navigation.NavController
 import com.autodiagi.vehiclemonitor.data.AppDatabase
 import com.autodiagi.vehiclemonitor.service.ObdForegroundService
 import com.autodiagi.vehiclemonitor.ui.palette
+import com.autodiagi.vehiclemonitor.vehiclehealth.data.OemReferenceRepository
 import com.autodiagi.vehiclemonitor.vehiclehealth.domain.*
 import com.autodiagi.vehiclemonitor.vehiclehealth.export.HealthReportPdfExporter
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +49,14 @@ fun VehicleHealthReportScreen(
     var exportStatus by remember { mutableStateOf<String?>(null) }
     var confirmClearCodes by remember { mutableStateOf(false) }
 
+    val oemRepository = remember { OemReferenceRepository() }
+    val profile by database.vehicleDao().getVehicleProfile().collectAsState(null)
+    val oemSpecs = remember(profile) {
+        oemRepository.generateOemSpecificationsForVehicle(
+            profile?.make, profile?.model, profile?.year, profile?.engineSize, profile?.fuelType
+        )
+    }
+
     LaunchedEffect(vehicleId) {
         viewModel.loadAssessment(vehicleId)
     }
@@ -61,8 +70,8 @@ fun VehicleHealthReportScreen(
                 try {
                     withContext(Dispatchers.IO) {
                         context.contentResolver.openOutputStream(uri)?.use { out ->
-                            val profile = database.vehicleDao().getSelectedProfileOnce()
-                            HealthReportPdfExporter.exportPdf(currentAssessment, profile, out)
+                            val currentProfile = database.vehicleDao().getSelectedProfileOnce()
+                            HealthReportPdfExporter.exportPdf(currentAssessment, currentProfile, out)
                         }
                     }
                     exportStatus = "PDF Report Saved Successfully"
@@ -218,7 +227,31 @@ fun VehicleHealthReportScreen(
                     }
                 }
 
-                // 5. WARNINGS & ALARMS
+                // 5. AUTOMATED OEM REFERENCE STANDARDS COMPARISON TABLE
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = palette.panel), shape = RoundedCornerShape(16.dp)) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("AUTOMATED OEM REFERENCE SPECIFICATIONS", color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text("Auto-generated reference bounds based on ${profile?.make ?: "Vehicle"} ${profile?.model ?: ""} (${profile?.engineSize ?: "Standard Displacement"}):", color = palette.muted, fontSize = 12.sp)
+                            HorizontalDivider(color = palette.edge, modifier = Modifier.padding(vertical = 4.dp))
+                            oemSpecs.values.forEach { spec ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(spec.parameterName, color = palette.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    val rangeText = if (spec.minValue != null && spec.maxValue != null) {
+                                        "${spec.minValue?.toInt()}–${spec.maxValue?.toInt()} ${spec.unit}"
+                                    } else if (spec.minValue != null) {
+                                        ">= ${spec.minValue} ${spec.unit}"
+                                    } else if (spec.maxValue != null) {
+                                        "<= ${spec.maxValue} ${spec.unit}"
+                                    } else "Reference Range"
+                                    Text(rangeText, color = palette.accent, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 6. WARNINGS & ALARMS
                 item {
                     Text("WARNINGS & ALARMS", color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 }
@@ -248,7 +281,7 @@ fun VehicleHealthReportScreen(
                     }
                 }
 
-                // 6. NORMAL OBSERVATIONS
+                // 7. NORMAL OBSERVATIONS
                 item {
                     Text("NORMAL OBSERVATIONS", color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Card(colors = CardDefaults.cardColors(containerColor = palette.panel), shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(top = 6.dp)) {
@@ -264,7 +297,7 @@ fun VehicleHealthReportScreen(
                     }
                 }
 
-                // 7. DETAILED HEALTH ANALYSIS (Expandable Cards)
+                // 8. DETAILED HEALTH ANALYSIS (Expandable Cards)
                 item {
                     Text("DETAILED HEALTH ANALYSIS", color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 }
@@ -291,7 +324,7 @@ fun VehicleHealthReportScreen(
                     }
                 }
 
-                // 8. RECOMMENDED ACTIONS
+                // 9. RECOMMENDED ACTIONS
                 item {
                     Text("RECOMMENDED ACTIONS", color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Card(colors = CardDefaults.cardColors(containerColor = palette.panel), shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(top = 6.dp)) {
