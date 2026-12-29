@@ -419,13 +419,29 @@ internal fun LandscapeCluster() {
                 DrivingReading("ECU voltage", values["0142"], "V", font, Modifier.weight(1f))
                 val at = android.os.SystemClock.elapsedRealtime()
                 val remaining = state.tankLevel(at, profile?.id, profile?.fuelTankCapacityLiters?.toDouble())
-                if (state.milOn(at) || remaining != null) Column(Modifier.weight(1.1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center) {
-                    if (state.milOn(at)) EngineLamp(font)
-                    remaining?.let { tank ->
-                        val liters = tank.liters?.let { " · ≈ %.1f L".format(it) }.orEmpty()
-                        Text("Fuel left %.1f%%".format(tank.percent) + liters, color = Electric,
-                            fontSize = (15 * font).sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                val coolantTemp = values["0105"]?.value ?: 0f
+                val voltage = values["0142"]?.value ?: 14.0f
+                val speed = values["010D"]?.value ?: 0f
+                val fuelVal = fuel?.value ?: 0f
+                val isEco = speed > 20f && (fuelVal >= 12.0f || (speed > 40f && fuelVal > 0f && fuelVal < 5.0f))
+                val isCoolantHigh = coolantTemp > 105f
+                val isVoltageLow = voltage < 12.0f && voltage > 0f
+                val milActive = state.milOn(at)
+
+                if (milActive || isEco || isCoolantHigh || isVoltageLow || remaining != null) {
+                    Column(Modifier.weight(1.2f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (milActive) EngineLamp(font)
+                            if (isEco) EcoLamp(font)
+                            if (isCoolantHigh) CoolantWarnLamp(font)
+                            if (isVoltageLow) VoltageWarnLamp(font)
+                        }
+                        remaining?.let { tank ->
+                            val liters = tank.liters?.let { " · %.1f L".format(it) }.orEmpty()
+                            Text("Fuel %.1f%%".format(tank.percent) + liters, color = Electric,
+                                fontSize = (13 * font).sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
                     }
                 }
                 DrivingReading(if (fuel?.pid == "EST-FUEL") "Fuel · est." else "Fuel usage", fuel,
@@ -469,5 +485,53 @@ private fun DrivingReading(label: String, data: ClusterValue?, unit: String, fon
         Text(if (data == null) "—" else "%.1f %s".format(data.value, unit),
             color = if (data == null || data.held) MutedText else Electric,
             fontSize = (26 * font).sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun EcoLamp(font: Float) {
+    val scale = font.coerceIn(0.7f, 1.4f)
+    val ecoGreen = Color(0xFF10B981)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy((6 * scale).dp),
+        modifier = Modifier
+            .background(ecoGreen.copy(alpha = 0.15f), RoundedCornerShape(8.dp))
+            .border(1.dp, ecoGreen, RoundedCornerShape(8.dp))
+            .padding(horizontal = (8 * scale).dp, vertical = (4 * scale).dp)
+    ) {
+        Text("ECO", color = ecoGreen, fontSize = (14 * scale).sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun CoolantWarnLamp(font: Float) {
+    val scale = font.coerceIn(0.7f, 1.4f)
+    val red = palette.critical
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy((6 * scale).dp),
+        modifier = Modifier
+            .background(red.copy(alpha = 0.15f), RoundedCornerShape(8.dp))
+            .border(1.dp, red, RoundedCornerShape(8.dp))
+            .padding(horizontal = (8 * scale).dp, vertical = (4 * scale).dp)
+    ) {
+        Text("TEMP HIGH", color = red, fontSize = (13 * scale).sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun VoltageWarnLamp(font: Float) {
+    val scale = font.coerceIn(0.7f, 1.4f)
+    val amber = palette.warning
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy((6 * scale).dp),
+        modifier = Modifier
+            .background(amber.copy(alpha = 0.15f), RoundedCornerShape(8.dp))
+            .border(1.dp, amber, RoundedCornerShape(8.dp))
+            .padding(horizontal = (8 * scale).dp, vertical = (4 * scale).dp)
+    ) {
+        Text("LOW BATT", color = amber, fontSize = (13 * scale).sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
