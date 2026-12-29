@@ -198,6 +198,12 @@ fun VehicleHealthReportScreen(
                                         }
                                     )
                                 }
+                            } else {
+                                val bodyStyle = detectVehicleBodyStyle(profile?.make, profile?.model)
+                                VehicleBodyIllustration(
+                                    bodyStyle = bodyStyle,
+                                    vehicleTitle = vehicleTitle
+                                )
                             }
                             Text("Report ID: ${assessment.reportId.take(8)}", color = palette.muted, fontSize = 12.sp)
                             Text(assessment.sessionScopeText, color = palette.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
