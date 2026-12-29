@@ -5,12 +5,10 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
 import kotlin.math.max
 
 data class VehiclePhotos(
@@ -22,9 +20,18 @@ class VehicleImageRepository {
 
     companion object {
         private const val USER_AGENT = "AutoDiagAI/0.9.23 (Android)"
-        private const val CONNECT_TIMEOUT_MS = 8_000
-        private const val READ_TIMEOUT_MS = 8_000
-        private const val MAX_CACHE_DIM_PX = 800
+        private const val CONNECT_TIMEOUT_MS = 10_000
+        private const val READ_TIMEOUT_MS = 10_000
+        private const val MAX_CACHE_DIM_PX = 1024
+
+        val bodyStyleUrls = mapOf(
+            "SUV" to "https://github.com/user-attachments/assets/132ec51c-4b5b-433a-bd88-0676b26d8313",
+            "HATCHBACK" to "https://github.com/user-attachments/assets/40660f9e-cd6c-48b4-82ee-06b208fa75e1",
+            "VAN" to "https://github.com/user-attachments/assets/1ffb3075-8025-4122-b258-c07a9097e366",
+            "COUPE" to "https://github.com/user-attachments/assets/e1620a23-6447-4eeb-b2f3-0e86b8823527",
+            "TRUCK" to "https://github.com/user-attachments/assets/69d30089-a0ff-4e78-bc46-5b7218684bb3",
+            "SEDAN" to "https://github.com/user-attachments/assets/75949d01-e737-4f81-80a2-b26a6efbdf1a"
+        )
 
         internal fun buildCacheKey(year: Int?, make: String?, model: String?, engineSize: String?): String {
             val raw = listOfNotNull(
@@ -35,57 +42,6 @@ class VehicleImageRepository {
             ).joinToString("_")
             return raw.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifBlank { "vehicle" }
         }
-
-        internal fun extractWikipediaThumbnailUrl(json: String): String? {
-            val root = JSONObject(json)
-            val pages = root.optJSONObject("query")?.optJSONObject("pages") ?: return null
-            var bestUrl: String? = null
-            var bestIndex = Int.MAX_VALUE
-            val keys = pages.keys()
-            while (keys.hasNext()) {
-                val page = pages.optJSONObject(keys.next()) ?: continue
-                val thumb = page.optJSONObject("thumbnail")?.optString("source").orEmpty()
-                if (thumb.startsWith("https://")) {
-                    val idx = page.optInt("index", Int.MAX_VALUE)
-                    if (idx < bestIndex) {
-                        bestIndex = idx
-                        bestUrl = thumb
-                    }
-                }
-            }
-            return bestUrl
-        }
-
-        internal fun extractCommonsImageUrl(
-            json: String,
-            requiredTokens: List<String> = emptyList(),
-            anyTokens: List<String> = emptyList()
-        ): String? {
-            val root = JSONObject(json)
-            val pages = root.optJSONObject("query")?.optJSONObject("pages") ?: return null
-            var bestUrl: String? = null
-            var bestIndex = Int.MAX_VALUE
-            val keys = pages.keys()
-            while (keys.hasNext()) {
-                val page = pages.optJSONObject(keys.next()) ?: continue
-                val title = page.optString("title").lowercase()
-                if (requiredTokens.isNotEmpty() && requiredTokens.any { it.lowercase() !in title }) continue
-                if (anyTokens.isNotEmpty() && anyTokens.none { it.lowercase() in title }) continue
-                val infoArray = page.optJSONArray("imageinfo") ?: continue
-                val info = infoArray.optJSONObject(0) ?: continue
-                val mime = info.optString("mime").lowercase()
-                if (mime != "image/jpeg" && mime != "image/png" && mime != "image/webp") continue
-                val url = info.optString("thumburl").ifBlank { info.optString("url") }
-                if (url.startsWith("https://")) {
-                    val idx = page.optInt("index", Int.MAX_VALUE)
-                    if (idx < bestIndex) {
-                        bestIndex = idx
-                        bestUrl = url
-                    }
-                }
-            }
-            return bestUrl
-        }
     }
 
     suspend fun fetchVehiclePhotos(
@@ -94,79 +50,35 @@ class VehicleImageRepository {
         make: String?,
         model: String?,
         engineSize: String?,
+        bodyStyle: String? = null,
         forceRefresh: Boolean = false
     ): VehiclePhotos = withContext(Dispatchers.IO) {
-        val cleanMake = make?.trim().orEmpty()
-        val cleanModel = model?.trim().orEmpty()
-        if (cleanMake.isBlank() && cleanModel.isBlank()) return@withContext VehiclePhotos()
+        val styleKey = bodyStyle?.uppercase() ?: "SEDAN"
+        val imageUrl = bodyStyleUrls[styleKey] ?: bodyStyleUrls["SEDAN"]!!
 
         val cacheDir = File(context.cacheDir, "vehicle_photos").apply { mkdirs() }
-        val key = buildCacheKey(year, cleanMake, cleanModel, engineSize)
-        val carFile = File(cacheDir, "${key}_car.jpg")
+        val key = buildCacheKey(year, make, model, engineSize)
+        val carFile = File(cacheDir, "${key}_ai_car.jpg")
 
         if (forceRefresh) {
             carFile.delete()
         } else {
             val cached = decodeFileIfValid(carFile)
             if (cached != null) {
-                return@withContext VehiclePhotos(carBitmap = cached, carSourceLabel = "Cached Photo")
+                return@withContext VehiclePhotos(carBitmap = cached, carSourceLabel = "Curated AI Photo ($styleKey)")
             }
         }
 
-        val fetched = fetchCarBitmap(year, cleanMake, cleanModel)
+        val fetched = httpGetBitmap(imageUrl)
         if (fetched != null) {
             saveBitmapToCache(fetched, carFile)
-            VehiclePhotos(carBitmap = fetched, carSourceLabel = "Wikimedia / Wikipedia")
+            VehiclePhotos(carBitmap = fetched, carSourceLabel = "Curated AI Photo ($styleKey)")
         } else {
-            VehiclePhotos(carBitmap = null, carSourceLabel = null)
+            // Fallback to cached if available
+            val fallback = decodeFileIfValid(carFile)
+            VehiclePhotos(carBitmap = fallback, carSourceLabel = if (fallback != null) "Cached AI Photo" else null)
         }
     }
-
-    private fun fetchCarBitmap(year: Int?, make: String, model: String): Bitmap? {
-        if (year != null && year > 0 && make.isNotBlank() && model.isNotBlank()) {
-            val exactQuery = "$year $make $model".trim()
-            val encoded = URLEncoder.encode(exactQuery, "UTF-8")
-            val commonsUrl = "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=$encoded&gsrlimit=8&prop=imageinfo&iiprop=url|mime&iiurlwidth=800&format=json"
-            val json = httpGetText(commonsUrl)
-            val imgUrl = json?.let {
-                extractCommonsImageUrl(it, requiredTokens = listOf(year.toString(), model))
-            }
-            if (imgUrl != null) {
-                val bmp = httpGetBitmap(imgUrl)
-                if (bmp != null) return bmp
-            }
-        }
-
-        val queries = listOfNotNull(
-            year?.takeIf { it > 0 }?.let { "$it $make $model".trim() },
-            "$make $model".trim()
-        ).distinct()
-
-        for (q in queries) {
-            val encoded = URLEncoder.encode(q, "UTF-8")
-            val apiUrl = "https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=$encoded&gsrlimit=3&prop=pageimages&piprop=thumbnail&pithumbsize=800&format=json"
-            val json = httpGetText(apiUrl) ?: continue
-            val imgUrl = extractWikipediaThumbnailUrl(json) ?: continue
-            val bmp = httpGetBitmap(imgUrl)
-            if (bmp != null) return bmp
-        }
-        return null
-    }
-
-    private fun httpGetText(urlStr: String): String? = runCatching {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = READ_TIMEOUT_MS
-            setRequestProperty("User-Agent", USER_AGENT)
-        }
-        try {
-            if (conn.responseCode !in 200..299) return@runCatching null
-            conn.inputStream.bufferedReader().use { it.readText() }
-        } finally {
-            conn.disconnect()
-        }
-    }.getOrNull()
 
     private fun httpGetBitmap(urlStr: String): Bitmap? = runCatching {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
@@ -202,7 +114,7 @@ class VehicleImageRepository {
     private fun saveBitmapToCache(bitmap: Bitmap, file: File) {
         runCatching {
             FileOutputStream(file).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
             }
         }
     }

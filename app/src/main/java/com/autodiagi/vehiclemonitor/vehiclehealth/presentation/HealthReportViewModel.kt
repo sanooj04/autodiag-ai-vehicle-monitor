@@ -145,6 +145,7 @@ class HealthReportViewModel(
                     make = profile?.make,
                     model = profile?.model,
                     engineSize = profile?.engineSize,
+                    bodyStyle = profile?.bodyStyle,
                     forceRefresh = forceRefresh
                 )
             }.getOrNull()
