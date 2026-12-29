@@ -4,20 +4,16 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.autodiagi.vehiclemonitor.R
 import com.autodiagi.vehiclemonitor.data.VehicleProfileEntity
 import com.autodiagi.vehiclemonitor.ui.palette
@@ -84,8 +80,6 @@ fun VehicleBodyIllustration(
     bodyStyle: VehicleBodyStyle,
     vehicleTitle: String
 ) {
-    val text = palette.text
-
     Card(
         colors = CardDefaults.cardColors(containerColor = palette.panel),
         shape = RoundedCornerShape(14.dp),
@@ -100,14 +94,6 @@ fun VehicleBodyIllustration(
                 contentDescription = "$vehicleTitle (${bodyStyle.label})",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(14.dp))
-            )
-
-            Text(
-                text = "${bodyStyle.label} • Studio AI Graphic",
-                color = text.copy(alpha = 0.85f),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
             )
         }
     }
