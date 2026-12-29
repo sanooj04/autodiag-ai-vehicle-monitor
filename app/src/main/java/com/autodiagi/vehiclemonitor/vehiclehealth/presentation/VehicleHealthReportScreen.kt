@@ -187,30 +187,12 @@ fun VehicleHealthReportScreen(
                                     Icon(Icons.Default.Refresh, contentDescription = "Refresh vehicle photos", tint = palette.accent, modifier = Modifier.size(18.dp))
                                 }
                             }
-                            if (showVectorArt || uiState.carPhoto == null) {
-                                val bodyStyle = detectVehicleBodyStyle(profile?.make, profile?.model)
-                                VehicleBodyIllustration(
-                                    bodyStyle = bodyStyle,
-                                    vehicleTitle = vehicleTitle
-                                )
-                            } else {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    VehiclePhotoSlot(
-                                        contentDesc = vehicleTitle,
-                                        bitmap = uiState.carPhoto,
-                                        isLoading = uiState.isLoadingPhotos,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        onClick = {
-                                            uiState.carPhoto?.let { bmp ->
-                                                previewPhoto = Triple(vehicleTitle, bmp, uiState.carPhotoSource)
-                                            }
-                                        }
-                                    )
-                                }
-                            }
+                            val bodyStyle = runCatching { VehicleBodyStyle.valueOf(profile?.bodyStyle ?: "SEDAN") }.getOrNull()
+                                ?: detectVehicleBodyStyle(profile?.make, profile?.model)
+                            VehicleBodyIllustration(
+                                bodyStyle = bodyStyle,
+                                vehicleTitle = vehicleTitle
+                            )
                             Text("Report ID: ${assessment.reportId.take(8)}", color = palette.muted, fontSize = 12.sp)
                             Text(assessment.sessionScopeText, color = palette.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             TextButton(onClick = { navController.navigate("trips") }) {
