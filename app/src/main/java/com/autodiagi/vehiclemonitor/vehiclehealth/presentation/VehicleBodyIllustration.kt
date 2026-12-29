@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.autodiagi.vehiclemonitor.R
+import com.autodiagi.vehiclemonitor.data.VehicleProfileEntity
 import com.autodiagi.vehiclemonitor.ui.palette
 
 enum class VehicleBodyStyle(val label: String, val drawableResId: Int) {
@@ -29,6 +30,17 @@ enum class VehicleBodyStyle(val label: String, val drawableResId: Int) {
     COUPE("Coupe / Sport", R.drawable.veh_coupe),
     VAN("Van / MPV", R.drawable.veh_van),
     GENERIC("Vehicle", R.drawable.veh_sedan)
+}
+
+fun resolveVehicleBodyStyle(profile: VehicleProfileEntity?): VehicleBodyStyle {
+    if (profile == null) return VehicleBodyStyle.SEDAN
+    val detected = detectVehicleBodyStyle(profile.make, profile.model)
+    val storedStyle = profile.bodyStyle
+    return if (storedStyle.isNotBlank() && storedStyle != "SEDAN") {
+        runCatching { VehicleBodyStyle.valueOf(storedStyle) }.getOrNull() ?: detected
+    } else {
+        detected
+    }
 }
 
 fun detectVehicleBodyStyle(make: String?, model: String?): VehicleBodyStyle {

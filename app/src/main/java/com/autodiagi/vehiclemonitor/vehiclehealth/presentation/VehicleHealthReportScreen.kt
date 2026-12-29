@@ -187,8 +187,7 @@ fun VehicleHealthReportScreen(
                                     Icon(Icons.Default.Refresh, contentDescription = "Refresh vehicle photos", tint = palette.accent, modifier = Modifier.size(18.dp))
                                 }
                             }
-                            val bodyStyle = runCatching { VehicleBodyStyle.valueOf(profile?.bodyStyle ?: "SEDAN") }.getOrNull()
-                                ?: detectVehicleBodyStyle(profile?.make, profile?.model)
+                            val bodyStyle = resolveVehicleBodyStyle(profile)
                             VehicleBodyIllustration(
                                 bodyStyle = bodyStyle,
                                 vehicleTitle = vehicleTitle
