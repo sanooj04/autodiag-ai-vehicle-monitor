@@ -83,17 +83,17 @@ fun VehicleBodyIllustration(
     Card(
         colors = CardDefaults.cardColors(containerColor = palette.panel),
         shape = RoundedCornerShape(14.dp),
-        modifier = modifier.fillMaxWidth().height(180.dp)
+        modifier = modifier.fillMaxWidth().height(130.dp)
     ) {
         Box(
-            modifier = Modifier.fillMaxWidth().height(180.dp),
+            modifier = Modifier.fillMaxWidth().height(130.dp),
             contentAlignment = Alignment.Center
         ) {
             Image(
                 painter = painterResource(id = bodyStyle.drawableResId),
                 contentDescription = "$vehicleTitle (${bodyStyle.label})",
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(14.dp))
+                modifier = Modifier.fillMaxWidth().height(130.dp).clip(RoundedCornerShape(14.dp))
             )
         }
     }
