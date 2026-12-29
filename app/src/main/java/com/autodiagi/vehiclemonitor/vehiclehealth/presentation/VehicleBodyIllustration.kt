@@ -92,7 +92,7 @@ fun VehicleBodyIllustration(
             Image(
                 painter = painterResource(id = bodyStyle.drawableResId),
                 contentDescription = "$vehicleTitle (${bodyStyle.label})",
-                contentScale = ContentScale.Crop,
+                contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(14.dp))
             )
         }
