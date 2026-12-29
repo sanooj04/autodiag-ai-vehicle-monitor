@@ -196,33 +196,34 @@ fun DiagnosticsScreen() {
             }
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    enabled = connected && !state.scanInProgress && !state.clearInProgress,
-                    onClick = {
-                        context.startService(
-                            Intent(context, ObdForegroundService::class.java)
-                                .setAction(ObdForegroundService.ACTION_QUICK_SCAN)
-                        )
-                    }
-                ) { Text("Quick scan") }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        enabled = connected && !state.scanInProgress && !state.clearInProgress,
+                        onClick = {
+                            context.startService(
+                                Intent(context, ObdForegroundService::class.java)
+                                    .setAction(ObdForegroundService.ACTION_QUICK_SCAN)
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Quick Scan", fontSize = 12.sp, maxLines = 1) }
+                    Button(
+                        enabled = connected && !state.scanInProgress && !state.clearInProgress,
+                        onClick = {
+                            context.startService(
+                                Intent(context, ObdForegroundService::class.java)
+                                    .setAction(ObdForegroundService.ACTION_DEEP_SCAN)
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Deep Scan", fontSize = 12.sp, maxLines = 1) }
+                }
                 OutlinedButton(
                     enabled = connected && !state.scanInProgress && !state.clearInProgress,
-                    onClick = {
-                        context.startService(
-                            Intent(context, ObdForegroundService::class.java)
-                                .setAction(ObdForegroundService.ACTION_DEEP_SCAN)
-                        )
-                    }
-                ) { Text("Deep scan") }
-                OutlinedButton(
-                    enabled = connected && state.diagnosticCodes.any {
-                        it.mode == com.autodiagi.vehiclemonitor.obd.DiagnosticMode.STORED ||
-                            it.mode == com.autodiagi.vehiclemonitor.obd.DiagnosticMode.PENDING
-                    } &&
-                        !state.scanInProgress && !state.clearInProgress,
-                    onClick = { showClearConfirmation = true }
-                ) { Text("Clear codes…") }
+                    onClick = { showClearConfirmation = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Clear DTCs / Reset ECU", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
             }
         }
         if (state.scanInProgress) {

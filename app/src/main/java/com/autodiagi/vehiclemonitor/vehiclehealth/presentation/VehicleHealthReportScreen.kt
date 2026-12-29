@@ -170,7 +170,7 @@ fun VehicleHealthReportScreen(
                                 Text(
                                     vehicleTitle,
                                     color = palette.text,
-                                    fontSize = 13.sp,
+                                    fontSize = 15.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.weight(1f)
                                 )
