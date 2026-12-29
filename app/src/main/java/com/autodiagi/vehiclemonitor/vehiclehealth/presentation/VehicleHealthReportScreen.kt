@@ -158,6 +158,7 @@ fun VehicleHealthReportScreen(
                         profile?.fuelType?.ifBlank { null }
                     ).joinToString(" • ").ifBlank { "Selected Vehicle" }
 
+                    var showVectorArt by remember { mutableStateOf(true) }
                     Card(colors = CardDefaults.cardColors(containerColor = palette.panel), shape = RoundedCornerShape(16.dp)) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("AutoDiag — Health Assessment Report", color = palette.accent, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -173,6 +174,11 @@ fun VehicleHealthReportScreen(
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.weight(1f)
                                 )
+                                if (uiState.carPhoto != null) {
+                                    TextButton(onClick = { showVectorArt = !showVectorArt }) {
+                                        Text(if (showVectorArt) "Show Photo" else "Show AI Art", color = palette.accent, fontSize = 11.sp)
+                                    }
+                                }
                                 IconButton(
                                     onClick = { viewModel.refreshVehiclePhotos(forceRefresh = true) },
                                     enabled = !uiState.isLoadingPhotos,
@@ -181,7 +187,13 @@ fun VehicleHealthReportScreen(
                                     Icon(Icons.Default.Refresh, contentDescription = "Refresh vehicle photos", tint = palette.accent, modifier = Modifier.size(18.dp))
                                 }
                             }
-                            if (uiState.carPhoto != null || uiState.isLoadingPhotos) {
+                            if (showVectorArt || uiState.carPhoto == null) {
+                                val bodyStyle = detectVehicleBodyStyle(profile?.make, profile?.model)
+                                VehicleBodyIllustration(
+                                    bodyStyle = bodyStyle,
+                                    vehicleTitle = vehicleTitle
+                                )
+                            } else {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -198,12 +210,6 @@ fun VehicleHealthReportScreen(
                                         }
                                     )
                                 }
-                            } else {
-                                val bodyStyle = detectVehicleBodyStyle(profile?.make, profile?.model)
-                                VehicleBodyIllustration(
-                                    bodyStyle = bodyStyle,
-                                    vehicleTitle = vehicleTitle
-                                )
                             }
                             Text("Report ID: ${assessment.reportId.take(8)}", color = palette.muted, fontSize = 12.sp)
                             Text(assessment.sessionScopeText, color = palette.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)

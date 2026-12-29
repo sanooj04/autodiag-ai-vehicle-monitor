@@ -23,6 +23,9 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Divider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -427,7 +430,9 @@ private fun VehicleEditorDialog(
     var fuelType by remember(profile?.id) { mutableStateOf(profile?.fuelType.orEmpty()) }
     var capacity by remember(profile?.id) { mutableStateOf(profile?.fuelTankCapacityLiters?.toString().orEmpty()) }
     var transmission by remember(profile?.id) { mutableStateOf(profile?.transmission.orEmpty()) }
+    var bodyStyle by remember(profile?.id) { mutableStateOf(profile?.bodyStyle ?: "SEDAN") }
     var error by remember(profile?.id) { mutableStateOf<String?>(null) }
+    val bodyStyles = listOf("SEDAN" to "Sedan", "SUV" to "SUV / Crossover", "HATCHBACK" to "Hatchback", "TRUCK" to "Pickup Truck", "COUPE" to "Coupe / Sport", "VAN" to "Van / MPV")
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -439,6 +444,18 @@ private fun VehicleEditorDialog(
                 item { OutlinedTextField(year, { year = it }, label = { Text("Year") }, singleLine = true) }
                 item { OutlinedTextField(engineSize, { engineSize = it }, label = { Text("Engine / displacement") }, singleLine = true) }
                 item { OutlinedTextField(odometer, { odometer = it }, label = { Text("Manual odometer (km)") }, singleLine = true) }
+                item {
+                    Text("Body Type", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        bodyStyles.forEach { (code, label) ->
+                            FilterChip(
+                                selected = bodyStyle == code,
+                                onClick = { bodyStyle = code },
+                                label = { Text(label, fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                }
                 item { OutlinedTextField(vin, { vin = it.uppercase() }, label = { Text("VIN (optional)") }, singleLine = true) }
                 item { OutlinedTextField(fuelType, { fuelType = it }, label = { Text("Fuel type (optional)") }, singleLine = true) }
                 item { OutlinedTextField(capacity, { capacity = it }, label = { Text("Tank capacity (L, optional)") }, singleLine = true) }
@@ -484,6 +501,7 @@ private fun VehicleEditorDialog(
                             fuelTankCapacityLiters = parsedCapacity,
                             fuelType = fuelType.trim().ifEmpty { null },
                             transmission = transmission.trim().ifEmpty { null },
+                            bodyStyle = bodyStyle,
                             isSelected = profile?.isSelected ?: false
                         ), spec.trim()
                     )

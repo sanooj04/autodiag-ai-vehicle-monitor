@@ -44,6 +44,7 @@ data class VehicleProfileEntity(
     val fuelTankCapacityLiters: Float? = null,
     val fuelType: String? = null,
     val transmission: String? = null,
+    @ColumnInfo(defaultValue = "SEDAN") val bodyStyle: String = "SEDAN",
     @ColumnInfo(defaultValue = "0") val isSelected: Boolean = false
 )
 
