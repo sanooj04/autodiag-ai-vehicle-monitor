@@ -202,3 +202,11 @@ data class RecordingEvidence(
     val summary: String,
     val rawResponse: String
 )
+@Entity(tableName = "freeze_frames", indices = [Index("vehicleId"), Index("timestampUtc")])
+data class FreezeFrameEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val vehicleId: String?,
+    val timestampUtc: Long,
+    val triggerSource: String,
+    val snapshotJson: String
+)

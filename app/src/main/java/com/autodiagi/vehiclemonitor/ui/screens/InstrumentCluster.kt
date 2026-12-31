@@ -161,7 +161,11 @@ internal fun InstrumentCluster(state: ObdServiceState, now: Long, open: (String)
     val shape = RoundedCornerShape(22.dp)
     Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Panel, palette.gaugeEnd)), shape)
         .border(1.dp, Edge, shape).padding(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (state.milOn(android.os.SystemClock.elapsedRealtime())) EngineLamp(1f, Modifier.align(Alignment.CenterHorizontally))
+        val at = android.os.SystemClock.elapsedRealtime()
+        val lamps = computeClusterLamps(state, values, at)
+        if (lamps.anyVisible) {
+            ClusterWarningRow(lamps, 1f, Modifier.align(Alignment.CenterHorizontally))
+        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             SignatureDial(GaugeScale.Engine, "RPM", values["010C"], Modifier.weight(1f), palette.rpm) { open("010C") }
             SignatureDial(GaugeScale.Speed, "km/h", values["010D"], Modifier.weight(1.65f), Electric) { open("010D") }
@@ -419,24 +423,12 @@ internal fun LandscapeCluster() {
                 DrivingReading("ECU voltage", values["0142"], "V", font, Modifier.weight(1f))
                 val at = android.os.SystemClock.elapsedRealtime()
                 val remaining = state.tankLevel(at, profile?.id, profile?.fuelTankCapacityLiters?.toDouble())
-                val coolantTemp = values["0105"]?.value ?: 0f
-                val voltage = values["0142"]?.value ?: 14.0f
-                val speed = values["010D"]?.value ?: 0f
-                val fuelVal = fuel?.value ?: 0f
-                val isEco = speed > 20f && (fuelVal >= 12.0f || (speed > 40f && fuelVal > 0f && fuelVal < 5.0f))
-                val isCoolantHigh = coolantTemp > 105f
-                val isVoltageLow = voltage < 12.0f && voltage > 0f
-                val milActive = state.milOn(at)
+                val lamps = computeClusterLamps(state, values, at)
 
-                if (milActive || isEco || isCoolantHigh || isVoltageLow || remaining != null) {
+                if (lamps.anyVisible || remaining != null) {
                     Column(Modifier.weight(1.2f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (milActive) EngineLamp(font)
-                            if (isEco) EcoLamp(font)
-                            if (isCoolantHigh) CoolantWarnLamp(font)
-                            if (isVoltageLow) VoltageWarnLamp(font)
-                        }
+                        if (lamps.anyVisible) ClusterWarningRow(lamps, font)
                         remaining?.let { tank ->
                             val liters = tank.liters?.let { " · %.1f L".format(it) }.orEmpty()
                             Text("Fuel %.1f%%".format(tank.percent) + liters, color = Electric,
@@ -488,50 +480,69 @@ private fun DrivingReading(label: String, data: ClusterValue?, unit: String, fon
     }
 }
 
+private data class ClusterLampState(
+    val milActive: Boolean,
+    val isEco: Boolean,
+    val isCoolantHigh: Boolean,
+    val isVoltageLow: Boolean,
+    val isVoltageHigh: Boolean,
+    val isOilHigh: Boolean,
+    val isShiftUp: Boolean
+) {
+    val anyVisible: Boolean
+        get() = milActive || isEco || isCoolantHigh || isVoltageLow || isVoltageHigh || isOilHigh || isShiftUp
+}
+
+private fun computeClusterLamps(
+    state: ObdServiceState,
+    values: Map<String, ClusterValue>,
+    at: Long
+): ClusterLampState {
+    val coolantTemp = values["0105"]?.value ?: 0f
+    val voltage = values["0142"]?.value
+    val speed = values["010D"]?.value ?: 0f
+    val rpm = values["010C"]?.value ?: 0f
+    val fuelVal = values["fuel"]?.value ?: 0f
+    val oilTemp = values["015C"]?.value
+    return ClusterLampState(
+        milActive = state.milOn(at),
+        isEco = speed > 20f && (fuelVal >= 12.0f || (speed > 40f && fuelVal > 0f && fuelVal < 5.0f)),
+        isCoolantHigh = coolantTemp > 105f,
+        isVoltageLow = voltage != null && voltage > 0f && voltage < 12.0f,
+        isVoltageHigh = voltage != null && voltage > 15.0f,
+        isOilHigh = oilTemp != null && oilTemp > 125f,
+        isShiftUp = speed > 10f && rpm >= 2800f
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EcoLamp(font: Float) {
-    val scale = font.coerceIn(0.7f, 1.4f)
-    val ecoGreen = Color(0xFF10B981)
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy((6 * scale).dp),
-        modifier = Modifier
-            .background(ecoGreen.copy(alpha = 0.15f), RoundedCornerShape(8.dp))
-            .border(1.dp, ecoGreen, RoundedCornerShape(8.dp))
-            .padding(horizontal = (8 * scale).dp, vertical = (4 * scale).dp)
+private fun ClusterWarningRow(lamps: ClusterLampState, font: Float, modifier: Modifier = Modifier) {
+    FlowRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Text("ECO", color = ecoGreen, fontSize = (14 * scale).sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        if (lamps.milActive) EngineLamp(font)
+        if (lamps.isEco) ClusterLampBadge("ECO", Color(0xFF10B981), font)
+        if (lamps.isShiftUp) ClusterLampBadge("SHIFT ↑", Electric, font)
+        if (lamps.isCoolantHigh) ClusterLampBadge("TEMP HIGH", palette.critical, font)
+        if (lamps.isOilHigh) ClusterLampBadge("OIL HIGH", palette.critical, font)
+        if (lamps.isVoltageLow) ClusterLampBadge("LOW BATT", palette.warning, font)
+        if (lamps.isVoltageHigh) ClusterLampBadge("OVER VOLT", palette.critical, font)
     }
 }
 
 @Composable
-private fun CoolantWarnLamp(font: Float) {
+private fun ClusterLampBadge(label: String, color: Color, font: Float) {
     val scale = font.coerceIn(0.7f, 1.4f)
-    val red = palette.critical
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy((6 * scale).dp),
         modifier = Modifier
-            .background(red.copy(alpha = 0.15f), RoundedCornerShape(8.dp))
-            .border(1.dp, red, RoundedCornerShape(8.dp))
+            .background(color.copy(alpha = 0.15f), RoundedCornerShape(8.dp))
+            .border(1.dp, color, RoundedCornerShape(8.dp))
             .padding(horizontal = (8 * scale).dp, vertical = (4 * scale).dp)
     ) {
-        Text("TEMP HIGH", color = red, fontSize = (13 * scale).sp, fontWeight = FontWeight.Bold, maxLines = 1)
-    }
-}
-
-@Composable
-private fun VoltageWarnLamp(font: Float) {
-    val scale = font.coerceIn(0.7f, 1.4f)
-    val amber = palette.warning
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy((6 * scale).dp),
-        modifier = Modifier
-            .background(amber.copy(alpha = 0.15f), RoundedCornerShape(8.dp))
-            .border(1.dp, amber, RoundedCornerShape(8.dp))
-            .padding(horizontal = (8 * scale).dp, vertical = (4 * scale).dp)
-    ) {
-        Text("LOW BATT", color = amber, fontSize = (13 * scale).sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(label, color = color, fontSize = (13 * scale).sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }

@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -111,6 +112,42 @@ fun VehicleHealthReportScreen(
                     }
                     IconButton(onClick = { pdfLauncher.launch("AutoDiag-Health-Report.pdf") }) {
                         Icon(Icons.Default.PictureAsPdf, contentDescription = "Export PDF", tint = palette.accent)
+                    }
+                    IconButton(
+                        enabled = uiState.assessment != null,
+                        onClick = {
+                            val currentAssessment = uiState.assessment ?: return@IconButton
+                            scope.launch {
+                                try {
+                                    val uri = withContext(Dispatchers.IO) {
+                                        val dir = java.io.File(context.cacheDir, "recording-exports").apply { mkdirs() }
+                                        val file = java.io.File(dir, "AutoDiag-Health-Report.pdf")
+                                        val currentProfile = database.vehicleDao().getSelectedProfileOnce()
+                                        file.outputStream().use { out ->
+                                            HealthReportPdfExporter.exportPdf(currentAssessment, currentProfile, out)
+                                        }
+                                        androidx.core.content.FileProvider.getUriForFile(
+                                            context,
+                                            "${context.packageName}.recordings",
+                                            file
+                                        )
+                                    }
+                                    val share = Intent(Intent.ACTION_SEND).apply {
+                                        type = "application/pdf"
+                                        putExtra(Intent.EXTRA_STREAM, uri)
+                                        putExtra(Intent.EXTRA_SUBJECT, "AutoDiag Vehicle Health Assessment")
+                                        putExtra(Intent.EXTRA_TEXT, "AutoDiag Vehicle Health Assessment (${currentAssessment.overallStatus.name.replace("_", " ")})")
+                                        clipData = android.content.ClipData.newRawUri("Health Report", uri)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(Intent.createChooser(share, "Share Health Report"))
+                                } catch (e: Exception) {
+                                    exportStatus = "Share failed: ${e.message}"
+                                }
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = "Share Report", tint = palette.accent)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = palette.background)

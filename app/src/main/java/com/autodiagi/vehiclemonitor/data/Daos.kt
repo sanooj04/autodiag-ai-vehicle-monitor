@@ -267,3 +267,11 @@ interface VehicleAbnormalityDao {
     )
     suspend fun resolveOpen(vehicleId: String?, type: String, timestampUtc: Long)
 }
+@Dao
+interface FreezeFrameDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(freezeFrame: FreezeFrameEntity)
+
+    @Query("SELECT * FROM freeze_frames ORDER BY timestampUtc DESC")
+    fun getAllFreezeFrames(): Flow<List<FreezeFrameEntity>>
+}

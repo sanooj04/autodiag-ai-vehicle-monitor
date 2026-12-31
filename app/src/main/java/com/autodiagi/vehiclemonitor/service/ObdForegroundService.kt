@@ -26,6 +26,7 @@ import com.autodiagi.vehiclemonitor.data.RecordingEvidence
 import com.autodiagi.vehiclemonitor.obd.RecordingDiagnostics
 import com.autodiagi.vehiclemonitor.obd.recordingPids
 import com.autodiagi.vehiclemonitor.data.DiagnosticScanEntity
+import com.autodiagi.vehiclemonitor.data.FreezeFrameEntity
 import com.autodiagi.vehiclemonitor.data.RecordingSessionEntity
 import com.autodiagi.vehiclemonitor.data.TelemetrySampleEntity
 import com.autodiagi.vehiclemonitor.data.VehicleAbnormalityEventEntity
@@ -168,6 +169,7 @@ class ObdForegroundService : Service() {
         const val ACTION_CLEAR_CODES = "com.autodiagi.vehiclemonitor.action.CLEAR_CODES"
         const val ACTION_START_RECORDING = "com.autodiagi.vehiclemonitor.action.START_RECORDING"
         const val ACTION_STOP_RECORDING = "com.autodiagi.vehiclemonitor.action.STOP_RECORDING"
+        const val ACTION_TRIGGER_FREEZE_FRAME = "com.autodiagi.vehiclemonitor.action.TRIGGER_FREEZE_FRAME"
         const val EXTRA_ADDRESS = "adapter_address"
         const val EXTRA_PORT = "adapter_port"
         const val EXTRA_TRANSPORT = "transport_type"
@@ -240,6 +242,13 @@ class ObdForegroundService : Service() {
                     manualRecordingRequested = false,
                     message = "Saving the current session"
                 )
+                return START_NOT_STICKY
+            }
+            ACTION_TRIGGER_FREEZE_FRAME -> {
+                serviceScope.launch {
+                    val profile = AppDatabase.getDatabase(applicationContext).vehicleDao().getSelectedProfileOnce()
+                    triggerFreezeFrame(profile?.id)
+                }
                 return START_NOT_STICKY
             }
         }
@@ -620,8 +629,9 @@ class ObdForegroundService : Service() {
             } else {
                 val speedRow = currentReadings.values.firstOrNull { it.reading.pid == "010D" }
                 val fuelRow = currentReadings.values.firstOrNull { it.reading.pid == "015E" }
+                    ?: currentReadings.values.firstOrNull { it.reading.pid == "EST-FUEL" }
                 tripAccumulator.addTimed(cycleStartElapsed, SystemClock.elapsedRealtime(),
-                    speedRow?.elapsedRealtimeMillis, speed?.toDouble(), fuelRow?.elapsedRealtimeMillis, fuelRate?.toDouble())
+                    speedRow?.elapsedRealtimeMillis, speed?.toDouble(), fuelRow?.elapsedRealtimeMillis, fuelRow?.reading?.value?.toDouble())
                 val samples = currentReadings.values.map { timed ->
                     TelemetrySampleEntity(
                         sessionId = sessionId,
@@ -1260,6 +1270,35 @@ class ObdForegroundService : Service() {
             .setContentIntent(pendingIntent)
             .setOngoing(true)
             .build()
+    }
+
+    private fun triggerFreezeFrame(vehicleId: String?) {
+        val currentState = mutableState.value.forVehicle(vehicleId)
+        val readingsJson = org.json.JSONObject().apply {
+            currentState.readings.forEach { (name, reading) ->
+                put(name, org.json.JSONObject().apply {
+                    put("pid", reading.reading.pid)
+                    put("value", reading.reading.value)
+                    put("unit", reading.reading.unit)
+                    put("quality", reading.quality)
+                })
+            }
+        }.toString()
+
+        val entity = FreezeFrameEntity(
+            vehicleId = vehicleId,
+            timestampUtc = System.currentTimeMillis(),
+            triggerSource = "manual",
+            snapshotJson = readingsJson
+        )
+
+        serviceScope.launch {
+            try {
+                AppDatabase.getDatabase(applicationContext).freezeFrameDao().insert(entity)
+            } catch (e: Exception) {
+                android.util.Log.e("ObdForegroundService", "Failed to insert freeze frame", e)
+            }
+        }
     }
 
     override fun onDestroy() {

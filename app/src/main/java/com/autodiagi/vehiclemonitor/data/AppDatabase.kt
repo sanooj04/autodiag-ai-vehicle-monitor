@@ -25,9 +25,10 @@ import com.autodiagi.vehiclemonitor.vehiclehealth.data.HealthReportEntity
         VehicleAlertEntity::class,
         VehicleServiceEventEntity::class,
         VehicleAbnormalityEventEntity::class,
-        HealthReportEntity::class
+        HealthReportEntity::class,
+        FreezeFrameEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -42,6 +43,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun vehicleAlertDao(): VehicleAlertDao
     abstract fun vehicleAbnormalityDao(): VehicleAbnormalityDao
     abstract fun healthReportDao(): HealthReportDao
+    abstract fun freezeFrameDao(): FreezeFrameDao
 
     companion object {
         private val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -178,6 +180,20 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE IF NOT EXISTS freeze_frames (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    timestamp INTEGER NOT NULL,
+                    dtcCode TEXT NOT NULL,
+                    engineLoad REAL NOT NULL,
+                    coolantTemperature REAL NOT NULL,
+                    vehicleSpeed REAL NOT NULL
+                )""")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_freeze_frames_timestamp ON freeze_frames(timestamp)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -188,7 +204,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "autodiag_database"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                     .fallbackToDestructiveMigrationOnDowngrade()
                     .addCallback(object : RoomDatabase.Callback() {
                         override fun onOpen(db: SupportSQLiteDatabase) {
@@ -201,3 +217,5 @@ abstract class AppDatabase : RoomDatabase() {
         }
     }
 }
+
+

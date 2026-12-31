@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LinearProgressIndicator
@@ -194,6 +195,25 @@ fun LiveTelemetryScreen(navController: NavController, initialPid: String? = null
                     color = if (live && freshReadings.isNotEmpty()) palette.positive else Muted,
                     fontWeight = FontWeight.Bold
                 )
+            }
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(16.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Freeze Frame Snapshot", color = palette.text, fontWeight = FontWeight.Bold)
+                    Text("Capture a live sensor snapshot for freeze frame analysis.", color = Muted, fontSize = 12.sp)
+                    Button(
+                        onClick = {
+                            val intent = android.content.Intent(context, ObdForegroundService::class.java)
+                                .setAction(ObdForegroundService.ACTION_TRIGGER_FREEZE_FRAME)
+                            context.startService(intent)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Night),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Capture Freeze Frame", fontWeight = FontWeight.Bold)
+                    }
+                }
             }
         }
         item {

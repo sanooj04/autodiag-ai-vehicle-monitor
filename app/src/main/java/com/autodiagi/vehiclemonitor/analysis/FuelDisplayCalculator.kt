@@ -15,10 +15,10 @@ object FuelDisplayCalculator {
         confirmedFuelCut: Boolean = false
     ): FuelDisplay {
         if (confirmedFuelCut) return FuelDisplay.FuelCut
-        val speed = speedKmh?.takeIf { it.isFinite() && it >= 0.0 } ?: return FuelDisplay.Unavailable
+        val speed = speedKmh?.takeIf { it.isFinite() && it >= 0.0 }
         val flow = fuelRateLph?.takeIf { it.isFinite() && it >= 0.0 } ?: return FuelDisplay.Unavailable
         if (flow == 0.0) return FuelDisplay.Unavailable
-        return if (speed == 0.0) {
+        return if (speed == null || speed == 0.0) {
             FuelDisplay.ConsumptionRate(flow, estimated)
         } else {
             FuelDisplay.Economy(speed / flow, estimated)
