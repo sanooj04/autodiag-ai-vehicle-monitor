@@ -184,13 +184,13 @@ abstract class AppDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("""CREATE TABLE IF NOT EXISTS freeze_frames (
                     id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                    timestamp INTEGER NOT NULL,
-                    dtcCode TEXT NOT NULL,
-                    engineLoad REAL NOT NULL,
-                    coolantTemperature REAL NOT NULL,
-                    vehicleSpeed REAL NOT NULL
+                    vehicleId TEXT,
+                    timestampUtc INTEGER NOT NULL,
+                    triggerSource TEXT NOT NULL,
+                    snapshotJson TEXT NOT NULL
                 )""")
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_freeze_frames_timestamp ON freeze_frames(timestamp)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_freeze_frames_vehicleId ON freeze_frames(vehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_freeze_frames_timestampUtc ON freeze_frames(timestampUtc)")
             }
         }
 
@@ -205,6 +205,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "autodiag_database"
                 ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                    .fallbackToDestructiveMigration()
                     .fallbackToDestructiveMigrationOnDowngrade()
                     .addCallback(object : RoomDatabase.Callback() {
                         override fun onOpen(db: SupportSQLiteDatabase) {
