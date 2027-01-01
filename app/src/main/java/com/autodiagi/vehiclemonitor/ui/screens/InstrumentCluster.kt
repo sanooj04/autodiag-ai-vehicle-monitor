@@ -439,19 +439,6 @@ internal fun LandscapeCluster() {
                 DrivingReading(if (fuel?.pid == "EST-FUEL") "Fuel · est." else "Fuel usage", fuel,
                     if (values["010D"]?.value == 0f) "L/h" else "km/L", font, Modifier.weight(1f))
             }
-            Row(Modifier.fillMaxWidth().height((36 * factor).dp), horizontalArrangement = Arrangement.Center) {
-                androidx.compose.material3.Button(
-                    onClick = {
-                        val intent = android.content.Intent(context, ObdForegroundService::class.java)
-                            .setAction(ObdForegroundService.ACTION_TRIGGER_FREEZE_FRAME)
-                        context.startService(intent)
-                    },
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Electric, contentColor = Night),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Capture Freeze Frame Snapshot", fontSize = (13 * font).sp, fontWeight = FontWeight.Bold)
-                }
-            }
         }
     }
 }

@@ -255,6 +255,25 @@ fun LiveTelemetryScreen(navController: NavController, initialPid: String? = null
         item {
             InstrumentCluster(state, ageNow) { selectedPid = it }
         }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(16.dp)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Freeze Frame Snapshot", color = palette.text, fontWeight = FontWeight.Bold)
+                    Text("Capture live telemetry snapshot for diagnostic freeze frame analysis.", color = Muted, fontSize = 12.sp)
+                    Button(
+                        onClick = {
+                            val intent = android.content.Intent(context, ObdForegroundService::class.java)
+                                .setAction(ObdForegroundService.ACTION_TRIGGER_FREEZE_FRAME)
+                            context.startService(intent)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Night),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Capture Freeze Frame Snapshot", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
         if (pinned.isNotEmpty()) item {
             ClusterFavorites(pinned, live, true, { selectedName = it.reading.name; selectedPid = it.reading.pid }, ::toggle)
         }
