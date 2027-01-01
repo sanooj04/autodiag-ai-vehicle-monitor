@@ -317,6 +317,21 @@ fun VehicleHealthReportScreen(
                     }
                 }
 
+                // ANOMALY DETECTION ENGINE & OPERATING REGIMES
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = palette.panel), shape = RoundedCornerShape(16.dp)) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("OFFLINE ANOMALY DETECTION ENGINE", color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text("Zero-AI-API Multi-Layered Sensor & Regime Rules", color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            HorizontalDivider(color = palette.edge, modifier = Modifier.padding(vertical = 4.dp))
+                            Text("• State-Gated Bounds Rule: Active", color = palette.positive, fontSize = 12.sp)
+                            Text("• Cross-Signal Consistency Rule: Active (STFT + LTFT)", color = palette.positive, fontSize = 12.sp)
+                            Text("• EWMA Sensor Drift Rule: Active (Voltage & ECT)", color = palette.positive, fontSize = 12.sp)
+                            Text("• Automated Freeze-Frame Capture: Enabled", color = palette.accent, fontSize = 12.sp)
+                        }
+                    }
+                }
+
                 // 5. AUTOMATED OEM REFERENCE STANDARDS COMPARISON TABLE
                 item {
                     Card(colors = CardDefaults.cardColors(containerColor = palette.panel), shape = RoundedCornerShape(16.dp)) {
