@@ -196,9 +196,6 @@ fun VehicleHealthReportScreen(
                         profile?.fuelType?.ifBlank { null }
                     ).joinToString(" • ").ifBlank { "Selected Vehicle" }
 
-                    var variantIndex by remember(profile?.id) { mutableStateOf(0) }
-                    var isConfirmed by remember(profile?.id) { mutableStateOf(false) }
-
                     val bodyStyle = resolveVehicleBodyStyle(profile)
                     Card(colors = CardDefaults.cardColors(containerColor = palette.panel), shape = RoundedCornerShape(16.dp)) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -215,27 +212,29 @@ fun VehicleHealthReportScreen(
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
-                                    if (isConfirmed) {
+                                    if (uiState.isConfirmed) {
                                         Spacer(Modifier.width(6.dp))
                                         Icon(Icons.Default.Check, contentDescription = "Confirmed vehicle model", tint = palette.positive, modifier = Modifier.size(18.dp))
                                     }
                                 }
                                 IconButton(
-                                    onClick = { variantIndex = (variantIndex + 1) % bodyStyle.drawableResIds.size; isConfirmed = false },
+                                    onClick = { viewModel.cycleVariant(vehicleId, bodyStyle.drawableResIds.size) },
                                     modifier = Modifier.size(32.dp)
                                 ) {
                                     Icon(Icons.Default.Refresh, contentDescription = "Cycle vehicle photo variant", tint = palette.accent, modifier = Modifier.size(18.dp))
                                 }
-                                IconButton(
-                                    onClick = { isConfirmed = true },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(Icons.Default.Check, contentDescription = "Confirm vehicle model", tint = if (isConfirmed) palette.positive else palette.muted, modifier = Modifier.size(18.dp))
+                                if (!uiState.isConfirmed) {
+                                    IconButton(
+                                        onClick = { viewModel.confirmVariant(vehicleId, true) },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(Icons.Default.Check, contentDescription = "Confirm vehicle model", tint = palette.muted, modifier = Modifier.size(18.dp))
+                                    }
                                 }
                             }
                             VehicleBodyIllustration(
                                 bodyStyle = bodyStyle,
-                                variantIndex = variantIndex,
+                                variantIndex = uiState.variantIndex,
                                 vehicleTitle = vehicleTitle
                             )
                             Text("Report ID: ${assessment.reportId.take(8)}", color = palette.muted, fontSize = 12.sp)
