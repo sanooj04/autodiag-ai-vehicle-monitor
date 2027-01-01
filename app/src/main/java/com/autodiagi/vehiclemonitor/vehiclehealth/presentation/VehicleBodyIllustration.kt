@@ -18,14 +18,14 @@ import com.autodiagi.vehiclemonitor.R
 import com.autodiagi.vehiclemonitor.data.VehicleProfileEntity
 import com.autodiagi.vehiclemonitor.ui.palette
 
-enum class VehicleBodyStyle(val label: String, val drawableResId: Int) {
-    SUV("SUV / Crossover", R.drawable.veh_suv),
-    SEDAN("Sedan", R.drawable.veh_sedan),
-    HATCHBACK("Hatchback", R.drawable.veh_hatchback),
-    TRUCK("Pickup Truck", R.drawable.veh_truck),
-    COUPE("Coupe / Sport", R.drawable.veh_coupe),
-    VAN("Van / MPV", R.drawable.veh_van),
-    GENERIC("Vehicle", R.drawable.veh_sedan)
+enum class VehicleBodyStyle(val label: String, val drawableResIds: List<Int>) {
+    SUV("SUV / Crossover", listOf(R.drawable.veh_suv, R.drawable.veh_suv_1, R.drawable.veh_suv_2, R.drawable.veh_suv_3, R.drawable.veh_suv_4, R.drawable.veh_suv_5)),
+    SEDAN("Sedan", listOf(R.drawable.veh_sedan)),
+    HATCHBACK("Hatchback", listOf(R.drawable.veh_hatchback, R.drawable.veh_hatchback_1)),
+    TRUCK("Pickup Truck", listOf(R.drawable.veh_truck)),
+    COUPE("Coupe / Sport", listOf(R.drawable.veh_coupe)),
+    VAN("Van / MPV", listOf(R.drawable.veh_van)),
+    GENERIC("Vehicle", listOf(R.drawable.veh_sedan))
 }
 
 fun resolveVehicleBodyStyle(profile: VehicleProfileEntity?): VehicleBodyStyle {
@@ -78,8 +78,10 @@ fun detectVehicleBodyStyle(make: String?, model: String?): VehicleBodyStyle {
 fun VehicleBodyIllustration(
     modifier: Modifier = Modifier,
     bodyStyle: VehicleBodyStyle,
+    variantIndex: Int = 0,
     vehicleTitle: String
 ) {
+    val resId = bodyStyle.drawableResIds[variantIndex.coerceIn(0, bodyStyle.drawableResIds.size - 1)]
     Card(
         colors = CardDefaults.cardColors(containerColor = palette.panel),
         shape = RoundedCornerShape(14.dp),
@@ -90,7 +92,7 @@ fun VehicleBodyIllustration(
             contentAlignment = Alignment.Center
         ) {
             Image(
-                painter = painterResource(id = bodyStyle.drawableResId),
+                painter = painterResource(id = resId),
                 contentDescription = "$vehicleTitle (${bodyStyle.label})",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxWidth().height(130.dp).clip(RoundedCornerShape(14.dp))

@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -195,7 +196,10 @@ fun VehicleHealthReportScreen(
                         profile?.fuelType?.ifBlank { null }
                     ).joinToString(" • ").ifBlank { "Selected Vehicle" }
 
-                    var showVectorArt by remember { mutableStateOf(true) }
+                    var variantIndex by remember(profile?.id) { mutableStateOf(0) }
+                    var isConfirmed by remember(profile?.id) { mutableStateOf(false) }
+
+                    val bodyStyle = resolveVehicleBodyStyle(profile)
                     Card(colors = CardDefaults.cardColors(containerColor = palette.panel), shape = RoundedCornerShape(16.dp)) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("AutoDiag — Health Assessment Report", color = palette.accent, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -204,29 +208,34 @@ fun VehicleHealthReportScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    vehicleTitle,
-                                    color = palette.text,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (uiState.carPhoto != null) {
-                                    TextButton(onClick = { showVectorArt = !showVectorArt }) {
-                                        Text(if (showVectorArt) "Show Photo" else "Show AI Art", color = palette.accent, fontSize = 11.sp)
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        vehicleTitle,
+                                        color = palette.text,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    if (isConfirmed) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Icon(Icons.Default.Check, contentDescription = "Confirmed vehicle model", tint = palette.positive, modifier = Modifier.size(18.dp))
                                     }
                                 }
                                 IconButton(
-                                    onClick = { viewModel.refreshVehiclePhotos(forceRefresh = true) },
-                                    enabled = !uiState.isLoadingPhotos,
+                                    onClick = { variantIndex = (variantIndex + 1) % bodyStyle.drawableResIds.size; isConfirmed = false },
                                     modifier = Modifier.size(32.dp)
                                 ) {
-                                    Icon(Icons.Default.Refresh, contentDescription = "Refresh vehicle photos", tint = palette.accent, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Default.Refresh, contentDescription = "Cycle vehicle photo variant", tint = palette.accent, modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(
+                                    onClick = { isConfirmed = true },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.Default.Check, contentDescription = "Confirm vehicle model", tint = if (isConfirmed) palette.positive else palette.muted, modifier = Modifier.size(18.dp))
                                 }
                             }
-                            val bodyStyle = resolveVehicleBodyStyle(profile)
                             VehicleBodyIllustration(
                                 bodyStyle = bodyStyle,
+                                variantIndex = variantIndex,
                                 vehicleTitle = vehicleTitle
                             )
                             Text("Report ID: ${assessment.reportId.take(8)}", color = palette.muted, fontSize = 12.sp)
